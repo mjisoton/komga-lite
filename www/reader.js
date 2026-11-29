@@ -222,7 +222,8 @@ function syncFullscreenLabel() {
 }
 
 async function enterReaderFullscreen() {
-    const el = readerEl("reader");
+    // Whole page (not just #reader) so dialogs and toasts stay visible in fullscreen
+    const el = document.documentElement;
     if (!document.fullscreenElement && el.requestFullscreen) {
         try {
             await el.requestFullscreen();
