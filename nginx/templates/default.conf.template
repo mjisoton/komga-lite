@@ -28,7 +28,7 @@ map "$request_method:$uri" $komga_api_allowed {
 
     # Per-user client settings (used to sync Komga Lite preferences between devices)
     "~^GET:/api/v1/client-settings/user/list$"                         1;
-    "~^(PUT|PATCH|DELETE):/api/v1/client-settings/user$"               1;
+    "~^(PATCH|DELETE):/api/v1/client-settings/user$"                   1;
 }
 
 server {

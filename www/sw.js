@@ -1,11 +1,16 @@
-const CACHE_NAME = "komga-lite-shell-v3";
+const CACHE_NAME = "komga-lite-shell-v4";
 const SHELL_ASSETS = [
     "/",
     "/index.html",
-    "/style.css?v=3",
-    "/app.js?v=3",
+    "/style.css?v=4",
+    "/settings.js?v=4",
+    "/app.js?v=4",
+    "/reader.js?v=4",
     "/manifest.webmanifest",
-    "/placeholder.svg"
+    "/placeholder.svg",
+    "/icons/icon.svg",
+    "/icons/icon-192.png",
+    "/icons/icon-512.png"
 ];
 
 self.addEventListener("install", (event) => {

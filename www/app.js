@@ -1,26 +1,12 @@
 const PAGE_CACHE_KEY = "komga_lite_pages_v1";
-const PAGE_SIZE_KEY = "komga_lite_page_size_v1";
-const LIBRARY_KEY = "komga_lite_library_v1";
-const STATUS_KEY = "komga_lite_status_v1";
 const PLACEHOLDER_SRC = "/placeholder.svg";
 const API_TIMEOUT_MS = 4000;
-const SEARCH_KEY = "komga_lite_search_v1";
 
-function loadSavedSearchQuery() {
-    try {
-        return localStorage.getItem(SEARCH_KEY) || "";
-    } catch {
-        return "";
-    }
-}
-
-function saveSearchQuery(query) {
-    try {
-        localStorage.setItem(SEARCH_KEY, query || "");
-    } catch {
-        // Ignore
-    }
-}
+// Browsing choices are remembered through Prefs (settings.js)
+function saveSearchQuery(query) { Prefs.set("browse", { search: query || "" }); }
+function savePageSize(size) { Prefs.set("browse", { size }); }
+function saveLibraryId(libId) { Prefs.set("browse", { libraryId: libId || "" }); }
+function saveStatusFilter(status) { Prefs.set("browse", { status: status || "" }); }
 
 function loadPageCache() {
     try {
@@ -39,56 +25,6 @@ function savePageCache(cacheObj) {
     }
 }
 
-function loadSavedPageSize() {
-    try {
-        const val = Number(localStorage.getItem(PAGE_SIZE_KEY));
-        return [20, 40, 80, 120].includes(val) ? val : 40;
-    } catch {
-        return 40;
-    }
-}
-
-function savePageSize(size) {
-    try {
-        localStorage.setItem(PAGE_SIZE_KEY, String(size));
-    } catch {
-        // Ignore
-    }
-}
-
-function loadSavedLibraryId() {
-    try {
-        return localStorage.getItem(LIBRARY_KEY) || "";
-    } catch {
-        return "";
-    }
-}
-
-function saveLibraryId(libId) {
-    try {
-        localStorage.setItem(LIBRARY_KEY, libId || "");
-    } catch {
-        // Ignore
-    }
-}
-
-function loadSavedStatusFilter() {
-    try {
-        const val = localStorage.getItem(STATUS_KEY) || "";
-        return ["", "UNREAD", "IN_PROGRESS", "READ"].includes(val) ? val : "";
-    } catch {
-        return "";
-    }
-}
-
-function saveStatusFilter(status) {
-    try {
-        localStorage.setItem(STATUS_KEY, status || "");
-    } catch {
-        // Ignore
-    }
-}
-
 function getSeriesIdFromUrl() {
     const params = new URLSearchParams(window.location.search);
     return (params.get("series") || params.get("s") || "").trim();
@@ -102,7 +38,7 @@ function setSeriesUrlParam(seriesId) {
         url.searchParams.delete("series");
         url.searchParams.delete("s");
     }
-    window.history.replaceState({}, "", url.toString());
+    window.history.replaceState(window.history.state, "", url.toString());
 }
 
 function getBookIdFromUrl() {
@@ -130,7 +66,32 @@ function setBookUrlParam(bookId, { incognito = false } = {}) {
         url.searchParams.delete("b");
         url.searchParams.delete("incognito");
     }
-    window.history.replaceState({}, "", url.toString());
+    window.history.replaceState(window.history.state, "", url.toString());
+}
+
+function getCollectionIdFromUrl() {
+    return (new URLSearchParams(window.location.search).get("collection") || "").trim();
+}
+
+// Adds a browser history entry (so Back returns to the previous screen). kind: "series" | "book" | "collection"
+function pushAppUrl(kind, changes) {
+    const url = new URL(window.location.href);
+    for (const [key, value] of Object.entries(changes)) {
+        if (value) url.searchParams.set(key, value);
+        else url.searchParams.delete(key);
+    }
+    window.history.pushState({ kl: kind }, "", url.toString());
+}
+
+function pushBookUrl(bookId, { incognito = false } = {}) {
+    pushAppUrl("book", { book: bookId, incognito: incognito ? "1" : "" });
+}
+
+function setCollectionUrlParam(collectionId) {
+    const url = new URL(window.location.href);
+    if (collectionId) url.searchParams.set("collection", collectionId);
+    else url.searchParams.delete("collection");
+    window.history.replaceState(window.history.state, "", url.toString());
 }
 
 function buildSeriesUrl(seriesId) {
@@ -163,14 +124,20 @@ function isPlainLeftClick(e) {
 const state = {
     libraries: [],
     collections: [],
-    selectedLibraryId: loadSavedLibraryId(),
-
-statusFilter: loadSavedStatusFilter(),
-    searchQuery: loadSavedSearchQuery(),
-    sort: "metadata.titleSort,asc",
+    selectedLibraryId: Prefs.browse.libraryId,
+    statusFilter: Prefs.browse.status,
+    searchQuery: Prefs.browse.search,
+    sort: Prefs.browse.sort,
+    size: Prefs.browse.size,
+    view: Prefs.browse.view,                  // "series" | "collections"
+    collectionId: Prefs.browse.view === "collections" ? Prefs.browse.collectionId : "",
+    collectionName: Prefs.browse.collectionName,
     page: 0,
-    size: loadSavedPageSize(),
     totalPages: 0,
+    seriesLoadGen: 0,
+    loadingMore: false,
+    clientItems: null,
+    listScrollY: 0,
     activeSeries: null,
     modalSeries: null,
     unreachable: false,
@@ -192,10 +159,18 @@ statusFilter: loadSavedStatusFilter(),
         book: null,
         page: 1,
         totalPages: 1,
-        fitMode: "height",
         hudVisible: true,
         incognito: false,
-        preloadCache: new Set()
+        completed: false,
+        lastSavedPage: null,
+        preloadCache: new Set(),
+        strip: null,
+        stripImgs: null,
+        observer: null,
+        progressTimer: null,
+        scrollRaf: null,
+        pushedHistory: false,
+        pendingCloseOptions: null
     }
 };
 
@@ -263,6 +238,13 @@ function updateDocumentTitle() {
     if (state.activeSeries) {
         const seriesTitle = state.activeSeries.metadata?.title || state.activeSeries.name;
         document.title = `${seriesTitle} — ${appName}`;
+        return;
+    }
+
+    if (state.view === "collections") {
+        document.title = state.collectionId
+            ? `${state.collectionName || "Collection"} — ${appName}`
+            : `Collections — ${appName}`;
         return;
     }
 
@@ -451,6 +433,12 @@ function parseSearchInput() {
     if (state.statusFilter) {
         conditions.push({
             readStatus: { operator: "is", value: state.statusFilter }
+        });
+    }
+
+    if (state.view === "collections" && state.collectionId) {
+        conditions.push({
+            collectionId: { operator: "is", value: state.collectionId }
         });
     }
 
@@ -754,7 +742,7 @@ async function clearAllAppCaches() {
     } else if (state.activeSeries) {
         await openSeries(state.activeSeries, { syncUrl: false });
     } else {
-        await loadSeries();
+        await reloadCurrentView();
     }
 
     const searchInput = document.getElementById("search-input");
@@ -1055,51 +1043,48 @@ function closeHelpModal() {
 }
 
 // --- Libraries ---
-async function loadLibraries() {
+async function loadLibraries(prefetched) {
     try {
-        state.libraries = await api("/libraries");
+        const libs = await (prefetched || api("/libraries"));
+        state.libraries = Array.isArray(libs) ? libs : [];
     } catch {
         state.libraries = [];
     }
 
-    const container = document.getElementById("library-tabs");
-    container.innerHTML = "";
-
     const savedId = String(state.selectedLibraryId || "");
     const matchedLib = state.libraries.find(l => String(l.id) === savedId);
-
     if (savedId && state.libraries.length > 0 && !matchedLib) {
         state.selectedLibraryId = "";
         saveLibraryId("");
-    } else if (matchedLib) {
-        state.selectedLibraryId = String(matchedLib.id);
     }
-
-    const allTab = document.createElement("button");
-    allTab.className = `tab${state.selectedLibraryId === "" ? " active" : ""}`;
-    allTab.textContent = "All Libraries";
-    allTab.onclick = () => selectLibrary("", allTab);
-    container.appendChild(allTab);
-
-    for (const lib of state.libraries) {
-        const libIdStr = String(lib.id);
-        const btn = document.createElement("button");
-        btn.className = `tab${state.selectedLibraryId === libIdStr ? " active" : ""}`;
-        btn.textContent = lib.name;
-        btn.onclick = () => selectLibrary(libIdStr, btn);
-        container.appendChild(btn);
-    }
+    renderLibraryTabs();
 }
 
-function selectLibrary(libId, tabEl) {
-    const normalizedId = libId ? String(libId) : "";
-    state.selectedLibraryId = normalizedId;
-    saveLibraryId(normalizedId);
+function renderLibraryTabs() {
+    const container = document.getElementById("library-tabs");
+    container.innerHTML = "";
+    const tabs = [{ id: "", name: "All Libraries" }, ...state.libraries];
+    for (const lib of tabs) {
+        const libIdStr = String(lib.id);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `tab${state.selectedLibraryId === libIdStr ? " active" : ""}`;
+        btn.textContent = lib.name;
+        btn.onclick = () => selectLibrary(libIdStr);
+        container.appendChild(btn);
+    }
+    container.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function selectLibrary(libId) {
+    state.selectedLibraryId = libId ? String(libId) : "";
+    saveLibraryId(state.selectedLibraryId);
     state.page = 0;
-    document.querySelectorAll("#library-tabs .tab").forEach(t => t.classList.remove("active"));
-    tabEl.classList.add("active");
+    // Collections belong to libraries: switching library goes back to the collection list
+    if (state.collectionId) setCollection(null);
+    renderLibraryTabs();
     showSeriesView({ syncUrl: true });
-    loadSeries();
+    reloadCurrentView();
 }
 
 function syncStatusPillsUI() {
@@ -1108,12 +1093,149 @@ function syncStatusPillsUI() {
     });
 }
 
-// --- Series List ---
-async function loadSeries() {
+// --- Series / Collections view switching ---
+function isCollectionList() {
+    return state.view === "collections" && !state.collectionId;
+}
+
+function syncViewUI() {
+    document.querySelectorAll("#view-toggle .seg").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.view === state.view);
+    });
+    document.getElementById("view-series").classList.toggle("is-collection-list", isCollectionList());
+    const banner = document.getElementById("collection-banner");
+    banner.classList.toggle("hidden", !(state.view === "collections" && state.collectionId));
+    document.getElementById("collection-banner-name").textContent = state.collectionName || "Collection";
+    document.getElementById("sort-select").value = state.sort;
+    document.getElementById("page-size-select").value = String(state.size);
+    syncStatusPillsUI();
+}
+
+function setView(view) {
+    if (state.view === view && !state.collectionId) return;
+    state.view = view;
+    setCollection(null, { reload: false });
+    Prefs.set("browse", { view });
+    state.page = 0;
+    syncViewUI();
+    showSeriesView({ syncUrl: true });
+    reloadCurrentView();
+}
+
+// Enter (collection object) or leave (null) a collection
+function setCollection(col, { reload = false } = {}) {
+    state.collectionId = col ? col.id : "";
+    state.collectionName = col ? col.name : "";
+    Prefs.set("browse", { collectionId: state.collectionId, collectionName: state.collectionName });
+    setCollectionUrlParam(state.collectionId);
+    state.page = 0;
+    syncViewUI();
+    if (reload) reloadCurrentView();
+}
+
+function openCollection(col) {
+    state.listScrollY = 0;
+    pushAppUrl("collection", { collection: col.id });
+    setCollection(col, { reload: true });
+    window.scrollTo(0, 0);
+}
+
+async function openCollectionById(collectionId) {
+    try {
+        const col = await api(`/collections/${encodeURIComponent(collectionId)}`);
+        if (col) {
+            state.view = "collections";
+            Prefs.set("browse", { view: "collections" });
+            setCollection(col, { reload: true });
+            return;
+        }
+    } catch {
+        // fall through
+    }
+    setCollection(null, { reload: true });
+}
+
+function leaveCollection() {
+    if (window.history.state?.kl === "collection") {
+        window.history.back(); // popstate handler leaves the collection
+        return;
+    }
+    setCollection(null, { reload: true });
+}
+
+function reloadCurrentView(options = {}) {
+    return isCollectionList() ? loadCollectionsList() : loadSeries(options);
+}
+
+async function loadCollectionsList() {
     const grid = document.getElementById("series-grid");
-    grid.innerHTML = `<div class="grid-status">Loading series...</div>`;
+    const gen = ++state.seriesLoadGen;
+    grid.innerHTML = `<div class="grid-status">Loading collections...</div>`;
+    document.getElementById("results-count").textContent = "";
+    state.totalPages = 0;
+    renderPagination();
+    updateDocumentTitle();
+
+    try {
+        const libParam = state.selectedLibraryId ? `&library_id=${encodeURIComponent(state.selectedLibraryId)}` : "";
+        const data = await api(`/collections?size=500${libParam}`);
+        if (gen !== state.seriesLoadGen) return;
+        const cols = Array.isArray(data) ? data : (data?.content || []);
+        document.getElementById("results-count").textContent = `${cols.length} ${cols.length === 1 ? "collection" : "collections"}`;
+        renderCollectionsGrid(cols);
+        syncConnectionBanner();
+    } catch {
+        if (gen !== state.seriesLoadGen) return;
+        grid.innerHTML = `<div class="grid-status error">${escapeHtml(getUnreachableMessage("Unable to load collections right now."))}</div>`;
+        syncConnectionBanner();
+    }
+}
+
+function renderCollectionsGrid(cols) {
+    const grid = document.getElementById("series-grid");
+    grid.innerHTML = "";
+    if (!cols.length) {
+        grid.innerHTML = `<div class="grid-status">No collections in ${state.selectedLibraryId ? "this library" : "your libraries"}.</div>`;
+        return;
+    }
+    for (const col of cols) {
+        const count = Array.isArray(col.seriesIds) ? col.seriesIds.length : 0;
+        const href = `?collection=${encodeURIComponent(col.id)}`;
+        const card = document.createElement("div");
+        card.className = "card collection-card";
+        card.innerHTML = `
+            <a class="thumb-wrap" href="${escapeHtml(href)}">
+                <img src="/api/v1/collections/${encodeURIComponent(col.id)}/thumbnail" loading="lazy" alt="">
+                <span class="badge">${count}</span>
+            </a>
+            <div class="card-body">
+                <a class="card-title" href="${escapeHtml(href)}" title="${escapeHtml(col.name)}">${escapeHtml(col.name)}</a>
+                <div class="card-sub">${count} series${col.ordered ? " • ordered" : ""}</div>
+            </div>
+        `;
+        attachImagePlaceholder(card.querySelector("img"));
+        card.querySelectorAll("a").forEach(a => a.addEventListener("click", (e) => {
+            if (!isPlainLeftClick(e)) return;
+            e.preventDefault();
+            openCollection(col);
+        }));
+        grid.appendChild(card);
+    }
+}
+
+// --- Series List ---
+// options.append: add the next page below (infinite scroll)
+// options.upToCurrentPage: reload everything shown so far in one go (keeps scroll position when coming back)
+async function loadSeries({ append = false, upToCurrentPage = false } = {}) {
+    const grid = document.getElementById("series-grid");
+    const infinite = Prefs.browse.infiniteScroll;
+    const gen = append ? state.seriesLoadGen : ++state.seriesLoadGen;
+
+    if (!append && !upToCurrentPage) {
+        grid.innerHTML = `<div class="grid-status">Loading series...</div>`;
+        updateResultsCount(0);
+    }
     syncConnectionBanner();
-    updateResultsCount(0);
     updateDocumentTitle();
 
     try {
@@ -1132,70 +1254,90 @@ async function loadSeries() {
             artistSubstrings.length > 0 ||
             excludeTags.length > 0;
 
-        let items;
-
         if (hasCustomClientFilter) {
-            const allSeries = await fetchAllMatchingSeries(payload, state.sort);
-            const totalFetched = allSeries.length;
-            items = allSeries.map(s => ({ series: s, totalPages: getCachedSeriesPages(s) }));
+            if (!append || !state.clientItems) {
+                const allSeries = await fetchAllMatchingSeries(payload, state.sort);
+                if (gen !== state.seriesLoadGen) return;
+                let items = allSeries.map(s => ({ series: s, totalPages: getCachedSeriesPages(s) }));
 
-            if (artistSubstrings.length > 0) {
-                items = items.filter(({ series }) => {
-                    const creatorsLower = getSeriesCreators(series).map(c => c.toLowerCase());
-                    return artistSubstrings.every(needle =>
-                        creatorsLower.some(creator => creator.includes(needle))
-                    );
-                });
-            }
-
-            if (includeTags.length > 0 || excludeTags.length > 0) {
-                items = items.filter(({ series }) => {
-                    const tagsLower = getSeriesTags(series).map(t => t.toLowerCase());
-                    const hasAllIncluded = includeTags.every(req => tagsLower.includes(req));
-                    const hasNoExcluded = excludeTags.every(excl => !tagsLower.includes(excl));
-                    return hasAllIncluded && hasNoExcluded;
-                });
-            }
-
-            if (booksFilters.length > 0) {
-                items = items.filter(({ series }) =>
-                    booksFilters.every(expr => compareNumber(series.booksCount, expr))
-                );
-            }
-
-            if (pagesFilters.length > 0) {
-                const needsFetchCount = items.filter(({ series }) => getCachedSeriesPages(series) === null).length;
-                if (needsFetchCount > 0) {
-                    grid.innerHTML = `<div class="grid-status">Calculating page counts for ${needsFetchCount} uncached series...</div>`;
+                if (artistSubstrings.length > 0) {
+                    items = items.filter(({ series }) => {
+                        const creatorsLower = getSeriesCreators(series).map(c => c.toLowerCase());
+                        return artistSubstrings.every(needle =>
+                            creatorsLower.some(creator => creator.includes(needle))
+                        );
+                    });
                 }
-                items = await filterSeriesByPages(
-                    items.map(i => i.series),
-                    pagesFilters
-                );
+
+                if (includeTags.length > 0 || excludeTags.length > 0) {
+                    items = items.filter(({ series }) => {
+                        const tagsLower = getSeriesTags(series).map(t => t.toLowerCase());
+                        const hasAllIncluded = includeTags.every(req => tagsLower.includes(req));
+                        const hasNoExcluded = excludeTags.every(excl => !tagsLower.includes(excl));
+                        return hasAllIncluded && hasNoExcluded;
+                    });
+                }
+
+                if (booksFilters.length > 0) {
+                    items = items.filter(({ series }) =>
+                        booksFilters.every(expr => compareNumber(series.booksCount, expr))
+                    );
+                }
+
+                if (pagesFilters.length > 0) {
+                    const needsFetchCount = items.filter(({ series }) => getCachedSeriesPages(series) === null).length;
+                    if (needsFetchCount > 0 && !append) {
+                        grid.innerHTML = `<div class="grid-status">Calculating page counts for ${needsFetchCount} uncached series...</div>`;
+                    }
+                    items = await filterSeriesByPages(items.map(i => i.series), pagesFilters);
+                    if (gen !== state.seriesLoadGen) return;
+                }
+
+                state.clientItems = { items, totalFetched: allSeries.length };
             }
 
+            const { items, totalFetched } = state.clientItems;
             updateResultsCount(items.length, totalFetched);
             state.totalPages = Math.max(1, Math.ceil(items.length / state.size));
-            const start = state.page * state.size;
-            renderSeriesGrid(items.slice(start, start + state.size));
+            state.page = Math.min(state.page, state.totalPages - 1);
+            const end = (state.page + 1) * state.size;
+            const start = append ? state.page * state.size : (infinite ? 0 : state.page * state.size);
+            renderSeriesGrid(items.slice(start, end), { append });
         } else {
+            state.clientItems = null;
+            let page = state.page;
+            let size = state.size;
+            if (infinite && !append) {
+                // Infinite scroll: everything up to the current page in one request (max 500)
+                size = Math.min(500, (state.page + 1) * state.size);
+                state.page = Math.max(0, Math.floor(size / state.size) - 1);
+                page = 0;
+            }
             const data = await api(
-                `/series/list?page=${state.page}&size=${state.size}&sort=${encodeURIComponent(state.sort)}`,
+                `/series/list?page=${page}&size=${size}&sort=${encodeURIComponent(state.sort)}`,
                 {
                     method: "POST",
                     body: JSON.stringify(payload)
                 }
             );
-            items = (data.content || []).map(s => ({ series: s, totalPages: getCachedSeriesPages(s) }));
+            if (gen !== state.seriesLoadGen) return;
+            const items = (data.content || []).map(s => ({ series: s, totalPages: getCachedSeriesPages(s) }));
             const totalElements = typeof data.totalElements === "number" ? data.totalElements : items.length;
             updateResultsCount(totalElements);
-            state.totalPages = data.totalPages || 0;
-            renderSeriesGrid(items);
+            state.totalPages = Math.max(1, Math.ceil(totalElements / state.size));
+            renderSeriesGrid(items, { append });
         }
 
         renderPagination();
         syncConnectionBanner();
     } catch {
+        if (gen !== state.seriesLoadGen) return;
+        if (append) {
+            state.page = Math.max(0, state.page - 1);
+            renderPagination();
+            showToast("Komga instance unreachable");
+            return;
+        }
         state.totalPages = 0;
         renderPagination();
         grid.innerHTML = `<div class="grid-status error">${escapeHtml(getUnreachableMessage("Unable to load series right now."))}</div>`;
@@ -1203,20 +1345,35 @@ async function loadSeries() {
     }
 }
 
-function renderSeriesGrid(items) {
-    const grid = document.getElementById("series-grid");
-    grid.innerHTML = "";
+// Back to the list after reading: refresh read badges and return to the same scroll position
+async function refreshSeriesList() {
+    const y = state.listScrollY;
+    showSeriesView({ syncUrl: false });
+    await reloadCurrentView({ upToCurrentPage: true });
+    window.scrollTo(0, y);
+}
 
-    if (!items.length) {
+function rememberListScroll() {
+    if (!document.getElementById("view-series").classList.contains("hidden")) {
+        state.listScrollY = window.scrollY;
+    }
+}
+
+function renderSeriesGrid(items, { append = false } = {}) {
+    const grid = document.getElementById("series-grid");
+    if (!append) grid.innerHTML = "";
+
+    if (!items.length && !append) {
         grid.innerHTML = `<div class="grid-status">No series matched your filters.</div>`;
         return;
     }
 
+    const fragment = document.createDocumentFragment();
     for (const { series: s, totalPages } of items) {
         const card = document.createElement("div");
         card.className = "card";
 
-        const isRead = s.booksUnreadCount === 0 && s.booksCount > 0;
+        const isRead = s.booksUnreadCount === 0 && s.booksInProgressCount === 0 && s.booksCount > 0;
         const isUnread = s.booksUnreadCount === s.booksCount;
         let badgeHtml = `<span class="badge">${s.booksUnreadCount} / ${s.booksCount}</span>`;
         if (isRead) badgeHtml = `<span class="badge read">Read</span>`;
@@ -1244,34 +1401,31 @@ function renderSeriesGrid(items) {
 
         attachImagePlaceholder(card.querySelector(".thumb-wrap img"));
 
-        card.querySelector(".thumb-wrap").addEventListener("click", (e) => {
-            if (!isPlainLeftClick(e)) return;
-            e.preventDefault();
-            openSeries(s);
-        });
-
-        card.querySelector(".card-title").addEventListener("click", (e) => {
-            if (!isPlainLeftClick(e)) return;
-            e.preventDefault();
-            openSeries(s);
-        });
+        const openThisSeries = (e) => {
+            if (e && !isPlainLeftClick(e)) return;
+            e?.preventDefault();
+            openSeries(s, { push: true });
+        };
+        card.querySelector(".thumb-wrap").addEventListener("click", openThisSeries);
+        card.querySelector(".card-title").addEventListener("click", openThisSeries);
 
         const primaryBtn = card.querySelector("[data-action='read-now'], [data-action='open']");
         primaryBtn.onclick = async () => {
-            if (isSingleBook) {
-                try {
-                    const booksData = await api("/books/list?size=1", {
-                        method: "POST",
-                        body: JSON.stringify({ condition: { seriesId: { operator: "is", value: s.id } } })
-                    });
-                    if (booksData.content.length) {
-                        openReader(booksData.content[0], { incognito: false });
-                    }
-                } catch {
-                    showToast("Komga instance unreachable");
+            if (!isSingleBook) {
+                openSeries(s, { push: true });
+                return;
+            }
+            try {
+                const booksData = await api("/books/list?size=1", {
+                    method: "POST",
+                    body: JSON.stringify({ condition: { seriesId: { operator: "is", value: s.id } } })
+                });
+                if (booksData.content.length) {
+                    rememberListScroll();
+                    openReader(booksData.content[0], { incognito: false });
                 }
-            } else {
-                openSeries(s);
+            } catch {
+                showToast("Komga instance unreachable");
             }
         };
 
@@ -1279,20 +1433,41 @@ function renderSeriesGrid(items) {
             try {
                 await api(`/series/${s.id}/read-progress`, { method: "DELETE" });
                 showToast(`Marked "${title}" unread`);
-                loadSeries();
+                rememberListScroll();
+                refreshSeriesList();
             } catch {
                 showToast("Komga instance unreachable");
             }
         };
 
-        grid.appendChild(card);
+        fragment.appendChild(card);
     }
+    grid.appendChild(fragment);
 }
+
+// --- Pagination / Infinite Scroll ---
+let infiniteObserver = null;
 
 function renderPagination() {
     const el = document.getElementById("pagination");
-    if (state.totalPages <= 1) {
+    infiniteObserver?.disconnect();
+    infiniteObserver = null;
+
+    if (state.totalPages <= 1 || isCollectionList()) {
         el.innerHTML = "";
+        return;
+    }
+
+    if (Prefs.browse.infiniteScroll) {
+        if (state.page + 1 >= state.totalPages) {
+            el.innerHTML = "";
+            return;
+        }
+        el.innerHTML = `<div id="infinite-sentinel" class="infinite-sentinel muted">Loading more...</div>`;
+        infiniteObserver = new IntersectionObserver((entries) => {
+            if (entries.some(e => e.isIntersecting)) loadMoreSeries();
+        }, { rootMargin: "1200px 0px" });
+        infiniteObserver.observe(document.getElementById("infinite-sentinel"));
         return;
     }
 
@@ -1318,6 +1493,23 @@ function renderPagination() {
     };
 }
 
+async function loadMoreSeries() {
+    if (state.loadingMore || state.page + 1 >= state.totalPages) return;
+    if (document.getElementById("view-series").classList.contains("hidden")) return;
+    state.loadingMore = true;
+    try {
+        state.page++;
+        await loadSeries({ append: true });
+    } finally {
+        state.loadingMore = false;
+    }
+    // Large screens: keep loading while the end of the list is still visible
+    const sentinel = document.getElementById("infinite-sentinel");
+    if (sentinel && sentinel.getBoundingClientRect().top < window.innerHeight + 1200) {
+        loadMoreSeries();
+    }
+}
+
 // --- Series Detail & Books ---
 function showSeriesView({ syncUrl = true } = {}) {
     state.activeSeries = null;
@@ -1328,13 +1520,21 @@ function showSeriesView({ syncUrl = true } = {}) {
     updateDocumentTitle();
 }
 
+// Clicking a tag/artist chip searches all series (outside any collection)
 function applyQuickSearchFlag(flagStr) {
     state.searchQuery = flagStr;
-saveSearchQuery(flagStr);   
- state.page = 0;
+    saveSearchQuery(flagStr);
+    state.page = 0;
+    state.listScrollY = 0;
     document.getElementById("search-input").value = flagStr;
+    if (state.view !== "series") {
+        state.view = "series";
+        Prefs.set("browse", { view: "series" });
+        setCollection(null);
+    }
     showSeriesView({ syncUrl: true });
     loadSeries();
+    window.scrollTo(0, 0);
 }
 
 function renderSeriesInfo(series) {
@@ -1420,9 +1620,14 @@ async function openSeriesById(seriesId) {
     return false;
 }
 
-async function openSeries(series, { syncUrl = true } = {}) {
+// push: add a history entry so the phone's Back button returns to the list
+async function openSeries(series, { syncUrl = true, push = false } = {}) {
+    const fromList = !document.getElementById("view-series").classList.contains("hidden");
+    if (fromList) rememberListScroll();
     state.activeSeries = series;
-    if (syncUrl) setSeriesUrlParam(series.id);
+    if (push && getSeriesIdFromUrl() !== series.id) pushAppUrl("series", { series: series.id, book: "", incognito: "" });
+    else if (syncUrl) setSeriesUrlParam(series.id);
+    if (fromList) window.scrollTo(0, 0);
     document.getElementById("view-series").classList.add("hidden");
     document.getElementById("view-books").classList.remove("hidden");
     updateDocumentTitle();
@@ -1558,254 +1763,6 @@ function renderBooksGrid(books) {
     }
 }
 
-// --- Fullscreen & CBZ Reader ---
-function syncFullscreenLabel() {
-    const btn = document.getElementById("reader-fs-btn");
-    if (!btn) return;
-    btn.textContent = document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen";
-}
-
-async function enterReaderFullscreen() {
-    const readerEl = document.getElementById("reader");
-    if (!document.fullscreenElement && readerEl.requestFullscreen) {
-        try {
-            await readerEl.requestFullscreen();
-        } catch {
-            // Fallback gracefully if fullscreen is blocked
-        }
-    }
-    syncFullscreenLabel();
-}
-
-async function exitReaderFullscreen() {
-    if (document.fullscreenElement && document.exitFullscreen) {
-        try {
-            await document.exitFullscreen();
-        } catch {
-            // Ignore
-        }
-    }
-    syncFullscreenLabel();
-}
-
-function openReader(book, { incognito = false } = {}) {
-    const total = book.media?.pagesCount || 1;
-    const savedPage = (!incognito && !book.readProgress?.completed && book.readProgress?.page)
-        ? book.readProgress.page
-        : 1;
-
-    state.reader.book = book;
-    state.reader.totalPages = total;
-    state.reader.page = Math.min(Math.max(1, savedPage), total);
-    state.reader.incognito = incognito;
-    state.reader.preloadCache.clear();
-
-    setBookUrlParam(book.id, { incognito });
-
-    const title = book.metadata?.title || book.name;
-    document.getElementById("reader-title").textContent = title;
-    document.getElementById("reader-incognito-badge").classList.toggle("hidden", !incognito);
-
-    const slider = document.getElementById("page-slider");
-    slider.max = total;
-    slider.value = state.reader.page;
-
-    document.getElementById("reader").classList.remove("hidden");
-    document.body.style.overflow = "hidden";
-
-    if (incognito) {
-        showToast("Opened in Incognito (progress is not tracked)");
-    }
-
-    enterReaderFullscreen();
-    renderReaderPage();
-}
-
-async function openBookById(bookId, { incognito = false } = {}) {
-    try {
-        const book = await api(`/books/${encodeURIComponent(bookId)}`);
-        if (book) {
-            if (book.seriesId && (!state.activeSeries || state.activeSeries.id !== book.seriesId)) {
-                try {
-                    const series = await api(`/series/${encodeURIComponent(book.seriesId)}`);
-                    if (series) {
-                        state.activeSeries = series;
-                        document.getElementById("view-series").classList.add("hidden");
-                        document.getElementById("view-books").classList.remove("hidden");
-                        document.getElementById("series-title").textContent = series.metadata?.title || series.name;
-                        document.getElementById("series-summary").textContent = series.metadata?.summary || "";
-                        renderSeriesInfo(series);
-                    }
-                } catch {
-                    // Ignore series prefetch errors
-                }
-            }
-            openReader(book, { incognito });
-            return true;
-        }
-    } catch {
-        if (state.unreachable) {
-            state.activeSeries = null;
-            document.getElementById("view-books").classList.add("hidden");
-            document.getElementById("view-series").classList.remove("hidden");
-            state.totalPages = 0;
-            renderPagination();
-            document.getElementById("series-grid").innerHTML =
-                `<div class="grid-status error">${escapeHtml(getUnreachableMessage("Unable to open book right now."))}</div>`;
-            syncConnectionBanner();
-            return false;
-        }
-        showToast(`Book "${bookId}" not found`);
-    }
-    setBookUrlParam("");
-    return false;
-}
-
-async function closeReader({ returnToBookSeries = false } = {}) {
-    const wasIncognito = state.reader.incognito;
-    const closedBook = state.reader.book;
-
-    exitReaderFullscreen();
-    document.getElementById("reader").classList.add("hidden");
-    document.body.style.overflow = "";
-    state.reader.book = null;
-    state.reader.incognito = false;
-
-    setBookUrlParam("");
-
-    if (returnToBookSeries && closedBook?.seriesId) {
-        if (state.activeSeries && state.activeSeries.id === closedBook.seriesId) {
-            await openSeries(state.activeSeries, { syncUrl: true });
-        } else {
-            await openSeriesById(closedBook.seriesId);
-        }
-        return;
-    }
-
-    if (wasIncognito) {
-        updateDocumentTitle();
-        return;
-    }
-
-    if (state.activeSeries) {
-        await openSeries(state.activeSeries, { syncUrl: true });
-    } else {
-        await loadSeries();
-    }
-}
-
-function renderReaderPage() {
-    const { book, page, totalPages, incognito } = state.reader;
-    if (!book) return;
-
-    const img = document.getElementById("reader-img");
-    const stage = document.getElementById("reader-stage");
-
-    img.dataset.fallbackApplied = "0";
-    img.src = `/api/v1/books/${book.id}/pages/${page}`;
-    stage.scrollTop = 0;
-    stage.scrollLeft = 0;
-    document.getElementById("page-slider").value = page;
-    document.getElementById("page-indicator").textContent = `${page} / ${totalPages}`;
-    updateDocumentTitle();
-
-    if (!incognito) {
-        const completed = page >= totalPages;
-        api(`/books/${book.id}/read-progress`, {
-            method: "PATCH",
-            body: JSON.stringify({ page, completed })
-        }).catch(() => {});
-    }
-
-for (let offset = 1; offset <= 10; offset++) {
-        const nextP = page + offset;
-        if (nextP <= totalPages && !state.reader.preloadCache.has(nextP)) {
-            const pre = new Image();
-            pre.src = `/api/v1/books/${book.id}/pages/${nextP}`;
-            state.reader.preloadCache.add(nextP);
-        }
-    }
-}
-
-// --- Reader Gesture Helpers ---
-const TAP_ZONE_RATIO = 0.28;
-const SWIPE_MIN_X = 70;
-const SWIPE_MIN_DOWN = 95;
-const EDGE_TOLERANCE = 3;
-
-// Which sides of the page are already fully visible (nothing left to scroll in that direction)
-function getStageScrollEdges(stage) {
-    const maxX = stage.scrollWidth - stage.clientWidth;
-    const maxY = stage.scrollHeight - stage.clientHeight;
-    return {
-        left: stage.scrollLeft <= EDGE_TOLERANCE,
-        right: stage.scrollLeft >= maxX - EDGE_TOLERANCE,
-        top: stage.scrollTop <= EDGE_TOLERANCE,
-        bottom: stage.scrollTop >= maxY - EDGE_TOLERANCE
-    };
-}
-
-// Decide what a one-finger swipe does. "edges" = scroll edges at the moment the finger touched down:
-// a swipe only turns the page if the page was already scrolled to that edge, otherwise it just scrolls.
-function decideSwipeAction(dx, dy, edges) {
-    const absX = Math.abs(dx);
-    const absY = Math.abs(dy);
-    if (absX >= SWIPE_MIN_X && absX > absY * 1.35) {
-        if (dx < 0 && edges.right) return "next";
-        if (dx > 0 && edges.left) return "prev";
-        return null;
-    }
-    if (dy >= SWIPE_MIN_DOWN && absY > absX * 1.35 && edges.top) {
-        return "close";
-    }
-    return null;
-}
-
-function getTapZone(x, width) {
-    if (x < width * TAP_ZONE_RATIO) return "prev";
-    if (x > width * (1 - TAP_ZONE_RATIO)) return "next";
-    return "middle";
-}
-
-function isPinchZoomed() {
-    return Boolean(window.visualViewport && window.visualViewport.scale > 1.01);
-}
-
-const FIT_MODE_LABELS = {
-    height: "Fit: Height",
-    width: "Fit: Width",
-    screen: "Fit: Screen",
-    original: "Fit: Original"
-};
-
-function applyReaderFitMode(mode) {
-    if (!FIT_MODE_LABELS[mode]) mode = "height";
-    state.reader.fitMode = mode;
-    const stage = document.getElementById("reader-stage");
-    for (const m of Object.keys(FIT_MODE_LABELS)) {
-        stage.classList.toggle(`fit-${m}`, m === mode);
-    }
-    document.getElementById("reader-fit-btn").textContent = FIT_MODE_LABELS[mode];
-    stage.scrollTop = 0;
-    stage.scrollLeft = 0;
-}
-
-function turnPage(delta) {
-    const next = state.reader.page + delta;
-    if (next >= 1 && next <= state.reader.totalPages) {
-        state.reader.page = next;
-        renderReaderPage();
-    } else if (next > state.reader.totalPages) {
-        closeReader({ returnToBookSeries: true });
-    }
-}
-
-function toggleReaderHud() {
-    state.reader.hudVisible = !state.reader.hudVisible;
-    document.getElementById("reader-hud-top").classList.toggle("hud-hidden", !state.reader.hudVisible);
-    document.getElementById("reader-hud-bottom").classList.toggle("hud-hidden", !state.reader.hudVisible);
-}
-
 function escapeHtml(str) {
     return String(str)
         .replace(/&/g, "&amp;")
@@ -1814,9 +1771,172 @@ function escapeHtml(str) {
         .replace(/"/g, "&quot;");
 }
 
+// --- Settings Modal ---
+const READER_SETTING_FIELDS = [
+    { key: "mode", label: "Reading mode", options: { paged: "Paged (one page at a time)", vertical: "Vertical scroll (webtoon)" } },
+    { key: "fit", label: "Page fit", when: r => r.mode === "paged",
+      options: { height: "Fit height", width: "Fit width", screen: "Fit screen (whole page)", original: "Original size" } },
+    { key: "direction", label: "Reading direction", when: r => r.mode === "paged",
+      options: { ltr: "Left to right", rtl: "Right to left (manga)" } },
+    { key: "verticalWidth", label: "Page width", when: r => r.mode === "vertical",
+      options: { 0: "Full width", 600: "600 px", 800: "800 px", 1000: "1000 px", 1200: "1200 px" } },
+    { key: "pageGap", label: "Gap between pages", when: r => r.mode === "vertical",
+      options: { 0: "None", 4: "4 px", 8: "8 px", 16: "16 px", 32: "32 px" } },
+    { key: "tapZones", label: "Tap left/right side to turn pages", type: "bool" },
+    { key: "tapZoneSize", label: "Tap area size", when: r => r.tapZones,
+      options: { 20: "Small (20%)", 28: "Medium (28%)", 35: "Large (35%)", 45: "Huge (45%)" } },
+    { key: "swipePages", label: "Swipe to turn pages", type: "bool", when: r => r.mode === "paged" },
+    { key: "swipeClose", label: "Swipe down to close", type: "bool" },
+    { key: "hudOnOpen", label: "Show toolbars when opening a book", type: "bool" },
+    { key: "hudAutoHide", label: "Hide toolbars when turning pages", type: "bool" },
+    { key: "fullscreen", label: "Open books in fullscreen", type: "bool", when: () => document.fullscreenEnabled },
+    { key: "preload", label: "Pages to load ahead", options: { 0: "None", 2: "2", 4: "4", 6: "6", 10: "10" } },
+    { key: "background", label: "Background", options: { black: "Black", gray: "Dark gray", white: "White" } },
+    { key: "endOfBook", label: "At the end of a book", options: { series: "Return to the series", next: "Open the next book" } }
+];
+
+function settingRowHtml(section, field, current) {
+    const id = `set-${section}-${field.key}`;
+    if (field.type === "bool") {
+        return `
+            <label class="setting-row" for="${id}">
+                <span>${escapeHtml(field.label)}</span>
+                <input type="checkbox" class="switch" id="${id}" data-section="${section}" data-key="${field.key}" ${current ? "checked" : ""}>
+            </label>`;
+    }
+    const opts = Object.entries(field.options)
+        .map(([v, label]) => `<option value="${escapeHtml(v)}" ${String(current) === v ? "selected" : ""}>${escapeHtml(label)}</option>`)
+        .join("");
+    return `
+        <label class="setting-row" for="${id}">
+            <span>${escapeHtml(field.label)}</span>
+            <select id="${id}" data-section="${section}" data-key="${field.key}">${opts}</select>
+        </label>`;
+}
+
+function renderSettingsModal() {
+    const r = Prefs.reader;
+    const syncText = {
+        synced: "Settings are saved to your Komga account and shared by all your devices.",
+        pending: "Settings are saved on this device and will sync with your Komga account.",
+        offline: "Komga is unreachable: settings are saved on this device and will sync later.",
+        "local-only": "Your Komga version cannot store settings: they are saved on this device only."
+    }[Prefs.syncState];
+
+    document.getElementById("settings-body").innerHTML = `
+        <section class="settings-section">
+            <h3>Reader <span class="muted">· ${escapeHtml(DEVICE_LABEL)}</span></h3>
+            ${READER_SETTING_FIELDS.filter(f => !f.when || f.when(r)).map(f => settingRowHtml("reader", f, r[f.key])).join("")}
+        </section>
+        <section class="settings-section">
+            <h3>Browsing</h3>
+            ${settingRowHtml("browse", { key: "infiniteScroll", label: "Infinite scroll (instead of pages)", type: "bool" }, Prefs.browse.infiniteScroll)}
+        </section>
+        <section class="settings-section">
+            <h3>Interface <span class="muted">· ${escapeHtml(DEVICE_LABEL)}</span></h3>
+            ${settingRowHtml("ui", { key: "scale", label: "Interface size", options: { compact: "Compact", normal: "Normal", large: "Large" } }, Prefs.ui.scale)}
+        </section>
+        <p class="muted settings-sync">${escapeHtml(syncText)}</p>
+    `;
+}
+
+function openSettingsModal() {
+    renderSettingsModal();
+    document.getElementById("settings-modal").classList.remove("hidden");
+}
+
+function closeSettingsModal() {
+    document.getElementById("settings-modal").classList.add("hidden");
+}
+
+function onSettingChanged(e) {
+    const el = e.target;
+    const { section, key } = el.dataset;
+    if (!section || !key) return;
+    let value;
+    if (el.type === "checkbox") {
+        value = el.checked;
+    } else {
+        const options = section === "reader" ? READER_OPTIONS : section === "ui" ? UI_OPTIONS : null;
+        const allowed = options?.[key]?.values || [];
+        value = allowed.find(v => String(v) === el.value) ?? el.value;
+    }
+    Prefs.set(section, { [key]: value });
+    renderSettingsModal();
+    document.getElementById(el.id)?.focus();
+}
+
+function applyUiScale() {
+    document.documentElement.dataset.scale = Prefs.ui.scale;
+}
+
+// --- Routing (browser Back/Forward and links) ---
+async function routeFromUrl({ initial = false } = {}) {
+    const bookId = getBookIdFromUrl();
+    if (bookId) {
+        if (!state.reader.book || state.reader.book.id !== bookId) {
+            await openBookById(bookId, { incognito: getIncognitoFromUrl() });
+        }
+        return;
+    }
+
+    if (state.reader.book) {
+        const options = state.reader.pendingCloseOptions || {};
+        state.reader.pendingCloseOptions = null;
+        await closeReader(options);
+        return;
+    }
+
+    const seriesId = getSeriesIdFromUrl();
+    if (seriesId) {
+        if (!state.activeSeries || state.activeSeries.id !== seriesId) await openSeriesById(seriesId);
+        return;
+    }
+
+    const wasInSeries = Boolean(state.activeSeries);
+    const collectionId = getCollectionIdFromUrl();
+    if (!initial && collectionId !== state.collectionId) {
+        showSeriesView({ syncUrl: false });
+        if (collectionId) await openCollectionById(collectionId);
+        else setCollection(null, { reload: true });
+        return;
+    }
+
+    if (wasInSeries) {
+        await refreshSeriesList();
+    } else if (initial) {
+        showSeriesView({ syncUrl: false });
+        await reloadCurrentView();
+    }
+}
+
+function goBackFromSeries() {
+    if (window.history.state?.kl === "series") {
+        window.history.back(); // popstate -> routeFromUrl -> list at the same scroll position
+        return;
+    }
+    refreshSeriesList();
+}
+
+// Copy remembered choices into the controls (used at startup and when another device's settings arrive)
+function applyBrowsePrefsToState() {
+    const b = Prefs.browse;
+    state.selectedLibraryId = b.libraryId;
+    state.statusFilter = b.status;
+    state.searchQuery = b.search;
+    state.sort = b.sort;
+    state.size = b.size;
+    state.view = b.view;
+    state.collectionId = b.view === "collections" ? b.collectionId : "";
+    state.collectionName = b.collectionName;
+    document.getElementById("search-input").value = state.searchQuery;
+    syncViewUI();
+}
+
 // --- Event Wiring ---
 document.addEventListener("DOMContentLoaded", async () => {
-    attachImagePlaceholder(document.getElementById("reader-img"));
+    applyUiScale();
+    initReader();
 
     if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -1838,96 +1958,106 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (state.activeSeries) {
             await openSeries(state.activeSeries, { syncUrl: false });
         } else if (!state.reader.book) {
-            await loadSeries();
+            await reloadCurrentView();
         }
     }
 
-    window.addEventListener("offline", () => {
-        setKomgaUnreachable(true);
-    });
-
+    window.addEventListener("offline", () => setKomgaUnreachable(true));
     window.addEventListener("online", retryConnection);
     document.getElementById("connection-retry-btn").onclick = retryConnection;
 
-    const pageSizeSelect = document.getElementById("page-size-select");
-    pageSizeSelect.value = String(state.size);
-    pageSizeSelect.onchange = (e) => {
-        state.size = Number(e.target.value);
-        savePageSize(state.size);
-        state.page = 0;
-        loadSeries();
-    };
+    // Start: settings from Komga and the library list load in parallel
+    const serverPrefs = Prefs.loadFromServer();
+    const libraries = api("/libraries").catch(() => []);
+    if (await serverPrefs) {
+        applyUiScale();
+        applyReaderSettings({ rerender: false });
+    }
+    applyBrowsePrefsToState();
+    await loadLibraries(libraries);
 
-    syncStatusPillsUI();
-    await loadLibraries();
-
-    async function routeFromUrl() {
-        const bookId = getBookIdFromUrl();
-        if (bookId) {
-            await openBookById(bookId, { incognito: getIncognitoFromUrl() });
-            return;
+    // A remembered collection is restored into the URL so Back/refresh keep it
+    const urlCollection = getCollectionIdFromUrl();
+    if (urlCollection) {
+        state.view = "collections";
+        if (urlCollection !== state.collectionId) {
+            state.collectionId = urlCollection;
+            api(`/collections/${encodeURIComponent(urlCollection)}`).then(col => {
+                if (col?.name) {
+                    state.collectionName = col.name;
+                    Prefs.set("browse", { view: "collections", collectionId: col.id, collectionName: col.name });
+                    syncViewUI();
+                }
+            }).catch(() => {});
         }
-
-        if (state.reader.book) {
-            await closeReader();
-        }
-
-        const seriesId = getSeriesIdFromUrl();
-        if (seriesId) {
-            await openSeriesById(seriesId);
-        } else {
-            await loadSeries();
-        }
+        syncViewUI();
+    } else if (state.collectionId) {
+        setCollectionUrlParam(state.collectionId);
     }
 
-    await routeFromUrl();
+    await routeFromUrl({ initial: true });
     startBackgroundPageCacheWarmer();
 
-    window.addEventListener("popstate", () => {
-        routeFromUrl();
-    });
+    window.addEventListener("popstate", () => routeFromUrl());
 
-    document.addEventListener("fullscreenchange", syncFullscreenLabel);
+    let lastInfinite = Prefs.browse.infiniteScroll;
+    Prefs.onChange((prefs, source) => {
+        if (source === "sync") return;
+        applyUiScale();
+        if (Prefs.browse.infiniteScroll !== lastInfinite) {
+            lastInfinite = Prefs.browse.infiniteScroll;
+            state.page = 0;
+            if (!state.activeSeries) reloadCurrentView();
+        }
+    });
 
     document.getElementById("home-btn").onclick = () => {
         state.searchQuery = "";
-saveSearchQuery("");    
-    state.statusFilter = "";
+        saveSearchQuery("");
+        state.statusFilter = "";
         saveStatusFilter("");
-saveStatusFilter("");     
-   state.page = 0;
+        state.page = 0;
+        state.view = "series";
+        Prefs.set("browse", { view: "series" });
+        setCollection(null);
         document.getElementById("search-input").value = "";
         closeAutocomplete();
-        syncStatusPillsUI();
+        syncViewUI();
         showSeriesView({ syncUrl: true });
         loadSeries();
+        window.scrollTo(0, 0);
     };
+
+    // Series / Collections toggle
+    document.querySelectorAll("#view-toggle .seg").forEach(btn => {
+        btn.onclick = () => setView(btn.dataset.view);
+    });
+    document.getElementById("collection-back").onclick = leaveCollection;
 
     // Search Input & Autocomplete
     const searchInput = document.getElementById("search-input");
-searchInput.value = state.searchQuery;    
-let searchTimer;
+    let searchTimer;
 
     searchInput.addEventListener("input", (e) => {
         clearTimeout(searchTimer);
         updateAutocomplete(searchInput);
         searchTimer = setTimeout(() => {
-        
-state.searchQuery = e.target.value;
+            state.searchQuery = e.target.value;
             saveSearchQuery(state.searchQuery);
             state.page = 0;
+            // Searching from the collection list searches series
+            if (isCollectionList()) {
+                state.view = "series";
+                Prefs.set("browse", { view: "series" });
+                syncViewUI();
+            }
             showSeriesView({ syncUrl: true });
             loadSeries();
         }, 320);
     });
 
-    searchInput.addEventListener("focus", () => {
-        updateAutocomplete(searchInput);
-    });
-
-    searchInput.addEventListener("blur", () => {
-        setTimeout(closeAutocomplete, 120);
-    });
+    searchInput.addEventListener("focus", () => updateAutocomplete(searchInput));
+    searchInput.addEventListener("blur", () => setTimeout(closeAutocomplete, 120));
 
     searchInput.addEventListener("keydown", (e) => {
         const listEl = document.getElementById("search-autocomplete");
@@ -1957,15 +2087,26 @@ state.searchQuery = e.target.value;
         }
     });
 
-    // Help & Cache Controls
+    // Help, Settings & Cache Controls
     document.getElementById("search-help-btn").onclick = openHelpModal;
-    document.getElementById("clear-cache-btn").onclick = () => {
-        clearAllAppCaches();
-    };
+    document.getElementById("settings-btn").onclick = () => openSettingsModal();
+    document.getElementById("clear-cache-btn").onclick = () => clearAllAppCaches();
     document.getElementById("help-modal-close").onclick = closeHelpModal;
     document.getElementById("help-modal-ok").onclick = closeHelpModal;
     document.getElementById("help-modal").onclick = (e) => {
         if (e.target.id === "help-modal") closeHelpModal();
+    };
+
+    document.getElementById("settings-body").addEventListener("change", onSettingChanged);
+    document.getElementById("settings-close").onclick = closeSettingsModal;
+    document.getElementById("settings-done").onclick = closeSettingsModal;
+    document.getElementById("settings-reset").onclick = () => {
+        Prefs.resetDevice();
+        renderSettingsModal();
+        showToast("Reader & interface settings reset for this device");
+    };
+    document.getElementById("settings-modal").onclick = (e) => {
+        if (e.target.id === "settings-modal") closeSettingsModal();
     };
 
     // Status Pills
@@ -1979,18 +2120,22 @@ state.searchQuery = e.target.value;
         };
     });
 
-    // Sort
+    // Sort & page size
     document.getElementById("sort-select").onchange = (e) => {
         state.sort = e.target.value;
+        Prefs.set("browse", { sort: state.sort });
+        state.page = 0;
+        loadSeries();
+    };
+    document.getElementById("page-size-select").onchange = (e) => {
+        state.size = Number(e.target.value);
+        savePageSize(state.size);
         state.page = 0;
         loadSeries();
     };
 
     // Series Detail Controls
-    document.getElementById("back-to-series").onclick = () => {
-        showSeriesView({ syncUrl: true });
-        loadSeries();
-    };
+    document.getElementById("back-to-series").onclick = goBackFromSeries;
 
     document.getElementById("series-add-collection").onclick = () => {
         if (state.activeSeries) openCollectionModal(state.activeSeries);
@@ -2037,133 +2182,16 @@ state.searchQuery = e.target.value;
         if (e.target.id === "collection-modal") closeCollectionModal();
     };
 
-    // Reader Controls
-    document.getElementById("reader-close").onclick = () => closeReader();
-    document.getElementById("page-prev").onclick = () => turnPage(-1);
-    document.getElementById("page-next").onclick = () => turnPage(1);
-
-    // Reader taps & gestures. Taps: left side = previous, right side = next, middle = toggle toolbars.
-    // Swipes are edge-aware so they never fight with scrolling a page that is bigger than the screen.
-    const readerStage = document.getElementById("reader-stage");
-    let touchStart = null;
-    let suppressNextClick = false;
-
-    readerStage.addEventListener("touchstart", (e) => {
-        if (!state.reader.book || e.touches.length !== 1 || isPinchZoomed()) {
-            touchStart = null;
-            return;
-        }
-        const t = e.touches[0];
-        touchStart = { x: t.clientX, y: t.clientY, edges: getStageScrollEdges(readerStage) };
-    }, { passive: true });
-
-    readerStage.addEventListener("touchmove", (e) => {
-        // A second finger means pinch/zoom - never treat it as a swipe
-        if (e.touches.length > 1) touchStart = null;
-    }, { passive: true });
-
-    readerStage.addEventListener("touchend", (e) => {
-        if (!touchStart || !state.reader.book || e.changedTouches.length !== 1) {
-            touchStart = null;
-            return;
-        }
-        const t = e.changedTouches[0];
-        const action = decideSwipeAction(t.clientX - touchStart.x, t.clientY - touchStart.y, touchStart.edges);
-        touchStart = null;
-        if (!action) return;
-
-        suppressNextClick = true;
-        setTimeout(() => { suppressNextClick = false; }, 250);
-        if (action === "next") turnPage(1);
-        else if (action === "prev") turnPage(-1);
-        else if (action === "close") closeReader();
-    }, { passive: true });
-
-    readerStage.addEventListener("touchcancel", () => { touchStart = null; }, { passive: true });
-
-    readerStage.addEventListener("click", (e) => {
-        if (!state.reader.book) return;
-        if (suppressNextClick) {
-            suppressNextClick = false;
-            return;
-        }
-        const zone = getTapZone(e.clientX, window.innerWidth);
-        if (zone === "prev") turnPage(-1);
-        else if (zone === "next") turnPage(1);
-        else toggleReaderHud();
-    });
-
-    // Desktop: arrow cursors hint that the sides of the page turn pages
-    readerStage.addEventListener("mousemove", (e) => {
-        const zone = getTapZone(e.clientX, window.innerWidth);
-        readerStage.style.cursor = zone === "prev" ? "w-resize" : zone === "next" ? "e-resize" : "";
-    });
-
-    document.getElementById("reader-fs-btn").onclick = async () => {
-        if (document.fullscreenElement) await exitReaderFullscreen();
-        else await enterReaderFullscreen();
-    };
-
-    document.getElementById("page-slider").oninput = (e) => {
-        state.reader.page = Number(e.target.value);
-        renderReaderPage();
-    };
-
-    document.getElementById("reader-fit-btn").onclick = () => {
-        const modes = Object.keys(FIT_MODE_LABELS);
-        const next = modes[(modes.indexOf(state.reader.fitMode) + 1) % modes.length];
-        applyReaderFitMode(next);
-    };
-    applyReaderFitMode(state.reader.fitMode);
-
-    document.getElementById("reader-mark-read").onclick = async () => {
-        const b = state.reader.book;
-        if (!b) return;
-        try {
-            await api(`/books/${b.id}/read-progress`, {
-                method: "PATCH",
-                body: JSON.stringify({ page: state.reader.totalPages, completed: true })
-            });
-            showToast("Marked issue as read");
-        } catch {
-            showToast("Komga instance unreachable");
-        }
-    };
-
-    document.getElementById("reader-mark-unread").onclick = async () => {
-        const b = state.reader.book;
-        if (!b) return;
-        try {
-            await api(`/books/${b.id}/read-progress`, { method: "DELETE" });
-            showToast("Marked issue as unread");
-        } catch {
-            showToast("Komga instance unreachable");
-        }
-    };
-
-    // Global Keyboard Shortcuts
+    // Escape closes the top-most dialog
     document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
-            if (!document.getElementById("help-modal").classList.contains("hidden")) {
-                closeHelpModal();
-                return;
-            }
-            if (!document.getElementById("collection-modal").classList.contains("hidden")) {
-                closeCollectionModal();
-                return;
-            }
+        if (e.key !== "Escape") return;
+        if (!document.getElementById("settings-modal").classList.contains("hidden")) {
+            e.stopImmediatePropagation();
+            closeSettingsModal();
+        } else if (!document.getElementById("help-modal").classList.contains("hidden")) {
+            closeHelpModal();
+        } else if (!document.getElementById("collection-modal").classList.contains("hidden")) {
+            closeCollectionModal();
         }
-        if (!state.reader.book) return;
-        if (e.key === "ArrowRight" || e.key === " ") {
-            e.preventDefault();
-            turnPage(1);
-        } else if (e.key === "ArrowLeft") {
-            e.preventDefault();
-            turnPage(-1);
-        } else if (e.key === "Escape" && !document.fullscreenElement) {
-            closeReader();
-        }
-    });
-
-
+    }, true);
 });

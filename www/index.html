@@ -2,12 +2,20 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#1a1d24">
     <title>Komga Lite</title>
+    <meta name="color-scheme" content="dark">
+    <meta name="description" content="A fast, lightweight web interface for Komga">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Komga Lite">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <link rel="manifest" href="manifest.webmanifest">
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a1d24'/%3E%3Crect x='13' y='10' width='38' height='44' rx='5' fill='%23111317' stroke='%23f59e0b' stroke-width='3'/%3E%3Cpath d='M21 10v44' stroke='%23f59e0b' stroke-width='2.5'/%3E%3Cpath d='M39 20l-9 13h7l-3 11 10-14h-7z' fill='%23f59e0b'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="style.css?v=3">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+    <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
     <header id="topbar">
@@ -23,6 +31,7 @@
             >
             <button id="search-help-btn" type="button" title="Search flags help">?</button>
             <button id="clear-cache-btn" type="button" title="Clear all app caches" aria-label="Clear all app caches">↻</button>
+            <button id="settings-btn" type="button" title="Settings" aria-label="Settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
             <div id="search-autocomplete" class="autocomplete-list hidden"></div>
         </div>
     </header>
@@ -36,11 +45,17 @@
         <!-- Series Grid View -->
         <section id="view-series">
             <div class="toolbar">
+                <div class="toolbar-left">
+                <div id="view-toggle" class="segmented" role="group" aria-label="Browse">
+                    <button class="seg active" type="button" data-view="series">Series</button>
+                    <button class="seg" type="button" data-view="collections">Collections</button>
+                </div>
                 <div id="status-filters" class="pill-group">
                     <button class="pill active" data-status="">All</button>
                     <button class="pill" data-status="UNREAD">Unread</button>
                     <button class="pill" data-status="IN_PROGRESS">Reading</button>
                     <button class="pill" data-status="READ">Read</button>
+                </div>
                 </div>
                 <div class="toolbar-right">
                     <span id="results-count" class="results-count muted"></span>
@@ -62,6 +77,10 @@
                 </div>
             </div>
 
+            <div id="collection-banner" class="collection-banner hidden">
+                <button id="collection-back" class="btn" type="button">← Collections</button>
+                <h2 id="collection-banner-name"></h2>
+            </div>
             <div id="series-grid" class="grid"></div>
             <div id="pagination" class="pagination"></div>
         </section>
@@ -150,35 +169,52 @@
         </div>
     </div>
 
-<!-- Fullscreen CBZ Reader Overlay -->
-    <div id="reader" class="reader hidden">
+<!-- Reader -->
+    <div id="reader" class="reader hidden" data-bg="black">
         <div id="reader-hud-top" class="reader-hud top">
-            <button id="reader-close" class="btn" type="button">✕ Close<span class="key-hint"> (Esc)</span></button>
+            <button id="reader-close" class="btn icon-btn" type="button" title="Close (Esc)" aria-label="Close reader"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             <div class="reader-title-wrap">
                 <span id="reader-title" class="reader-title"></span>
                 <span id="reader-incognito-badge" class="incognito-pill hidden">Incognito</span>
             </div>
             <div class="reader-controls">
-                <button id="reader-fs-btn" class="btn" type="button" title="Toggle Fullscreen">Fullscreen</button>
-                <button id="reader-fit-btn" class="btn" type="button" title="Toggle Fit Height / Fit Width">Fit: Height</button>
-                <button id="reader-mark-unread" class="btn" type="button">Mark Unread</button>
-                <button id="reader-mark-read" class="btn primary" type="button">Mark Read</button>
+                <button id="reader-fit-btn" class="btn" type="button" title="Change page fit (F)">Fit: Height</button>
+                <button id="reader-mark-btn" class="btn primary" type="button">Mark read</button>
+                <button id="reader-fs-btn" class="btn icon-btn" type="button" title="Fullscreen" aria-label="Toggle fullscreen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+                <button id="reader-settings-btn" class="btn icon-btn" type="button" title="Reader settings" aria-label="Reader settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
             </div>
         </div>
 
-        <div id="reader-stage" class="reader-stage fit-height">
+        <div id="reader-stage" class="reader-stage mode-paged fit-height">
             <img id="reader-img" alt="Comic page">
         </div>
 
         <div id="reader-hud-bottom" class="reader-hud bottom">
             <button id="page-prev" class="btn" type="button">← Prev</button>
-            <input type="range" id="page-slider" min="1" max="1" value="1">
+            <input type="range" id="page-slider" min="1" max="1" value="1" aria-label="Page">
             <span id="page-indicator">1 / 1</span>
             <button id="page-next" class="btn" type="button">Next →</button>
         </div>
     </div>
 
+    <!-- Settings -->
+    <div id="settings-modal" class="modal-backdrop hidden">
+        <div class="modal modal-wide settings-modal" role="dialog" aria-labelledby="settings-title">
+            <div class="modal-header">
+                <h2 id="settings-title">Settings</h2>
+                <button id="settings-close" class="btn icon-btn" type="button" aria-label="Close settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+            </div>
+            <div id="settings-body" class="settings-body"></div>
+            <div class="modal-footer">
+                <button id="settings-reset" class="btn" type="button">Reset this device</button>
+                <button id="settings-done" class="btn primary" type="button">Done</button>
+            </div>
+        </div>
+    </div>
+
     <div id="toast" class="toast hidden"></div>
-    <script src="app.js?v=3"></script>
+    <script src="settings.js?v=4"></script>
+    <script src="app.js?v=4"></script>
+    <script src="reader.js?v=4"></script>
 </body>
 </html>

@@ -5,7 +5,7 @@
 <head><meta charset="UTF-8"><title>Reader gesture test</title>
 <style>body{background:#222;color:#eee;font:14px monospace} iframe{border:1px solid #555}</style></head>
 <body>
-<iframe id="f" width="390" height="844" src="/?book=B0000N01"></iframe>
+<iframe id="f" width="390" height="844"></iframe>
 <pre id="out">running...</pre>
 <script>
 const out = [];
@@ -20,7 +20,9 @@ async function waitFor(fn, ms = 3000) {
 }
 
 (async () => {
+    localStorage.clear(); // start from default settings
     const f = document.getElementById("f");
+    f.src = "/?book=B0000N01";
     await new Promise(r => f.addEventListener("load", r, { once: true }));
     const w = f.contentWindow;
     const doc = f.contentDocument;
@@ -100,7 +102,7 @@ async function waitFor(fn, ms = 3000) {
 
         // Fit width in landscape: page taller than screen -> swipe down only closes at the top
         f.width = 844; f.height = 390;
-        ev('applyReaderFitMode("width")');
+        ev('Prefs.set("reader", { fit: "width" })');
         await sleep(300);
         check(`fit width: page fills full width (img ${img().clientWidth}px, stage ${s.clientWidth}px)`,
               Math.abs(img().clientWidth - s.clientWidth) <= 1);
@@ -120,7 +122,7 @@ async function waitFor(fn, ms = 3000) {
         await sleep(300);
 
         // Fit screen: whole page visible -> plain swipes turn pages
-        ev('applyReaderFitMode("screen")');
+        ev('Prefs.set("reader", { fit: "screen" })');
         await sleep(200);
         check("fit screen: no scrolling needed", s.scrollWidth <= s.clientWidth && s.scrollHeight <= s.clientHeight);
         swipe(-150, 0);
@@ -137,7 +139,8 @@ async function waitFor(fn, ms = 3000) {
 
     out.push(failures ? `\n${failures} FAILED` : "\nALL PASSED");
     document.getElementById("out").textContent = out.join("\n");
-    document.title = failures ? "FAILED" : "PASSED";
+    // Test runners read the results from the title
+    document.title = (failures ? "FAILED" : "PASSED") + " || " + out.join(" || ");
 })();
 </script>
 </body>

@@ -9,7 +9,7 @@ import mimetypes
 import re
 import sys
 from datetime import datetime, timedelta, timezone
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
@@ -209,6 +209,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and (r := m(r"/api/v1/books/(\w+)")):
             b = BOOKS_BY_ID.get(r[1])
             return self.send(200, b) if b else self.send(404, {})
+        if method == "GET" and (r := m(r"/api/v1/books/(\w+)/(next|previous)")):
+            b = BOOKS_BY_ID.get(r[1])
+            siblings = [x for x in BOOKS if b and x["seriesId"] == b["seriesId"]]
+            idx = siblings.index(b) + (1 if r[2] == "next" else -1) if b else -1
+            return self.send(200, siblings[idx]) if 0 <= idx < len(siblings) else self.send(404, {})
         if method == "GET" and (r := m(r"/api/v1/books/(\w+)/thumbnail")):
             return self.send(200, svg(300, 450, r[1][-3:], "book", hash(r[1]) % 360), "image/svg+xml")
         if method == "GET" and (r := m(r"/api/v1/books/(\w+)/pages")):
@@ -234,6 +239,9 @@ class Handler(BaseHTTPRequestHandler):
                 libs = set(qs["library_id"])
                 items = [c for c in items if any(SERIES_BY_ID[s]["libraryId"] in libs for s in c["seriesIds"])]
             return self.send(200, paginate(items, qs))
+        if method == "GET" and (r := m(r"/api/v1/collections/(\w+)")):
+            col = next((c for c in COLLECTIONS if c["id"] == r[1]), None)
+            return self.send(200, col) if col else self.send(404, {})
         if method == "GET" and (r := m(r"/api/v1/collections/(\w+)/thumbnail")):
             return self.send(200, svg(300, 450, "Collection", r[1], 30), "image/svg+xml")
         if method == "GET" and (r := m(r"/api/v1/collections/(\w+)/series")):
@@ -245,8 +253,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(204)
         if method == "GET" and p == "/api/v1/client-settings/user/list":
             return self.send(200, CLIENT_SETTINGS)
-        if method == "PUT" and p == "/api/v1/client-settings/user":
-            CLIENT_SETTINGS.update(self.body())
+        if method == "PATCH" and p == "/api/v1/client-settings/user":
+            body = self.body()
+            if not all(re.fullmatch(r"[a-z](?:[a-z0-9_-]*[a-z0-9])*(?:\.[a-z0-9](?:[a-z0-9_-]*[a-z0-9])*)*", k)
+                       and isinstance(v, dict) and str(v.get("value", "")).strip() for k, v in body.items()):
+                return self.send(400, {"error": "invalid key or blank value"})
+            CLIENT_SETTINGS.update({k: {"value": v["value"]} for k, v in body.items()})
             return self.send(204)
         return self.send(404, {"error": "not mocked", "path": p})
 
@@ -268,10 +280,15 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/" or not path.is_file() or WWW not in path.parents:
             path = WWW / "index.html"
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        self.send(200, path.read_bytes(), ctype)
+        body = path.read_bytes()
+        # Dev-only: ?__test=name.js runs tools/name.js inside the app page
+        test = parse_qs(urlparse(self.path).query).get("__test", [""])[0]
+        if path.name == "index.html" and re.fullmatch(r"[\w-]+\.js", test):
+            body = body.replace(b"</body>", f'<script src="/__tools/{test}"></script></body>'.encode())
+        self.send(200, body, ctype)
 
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8099
     print(f"Mock Komga + Komga Lite on http://127.0.0.1:{port}")
-    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
