@@ -16,7 +16,7 @@ It is plain HTML/JS served by nginx (about 12 MB of RAM, no build step).
 3. Add the service (see [docker-compose.example.yml](docker-compose.example.yml)):
    ```yaml
    komga-lite:
-     build: https://github.com/OWNER/komga-lite.git
+     build: https://github.com/mjisoton/komga-lite.git
      restart: unless-stopped
      environment:
        KOMGA_URL: http://komga:25600
