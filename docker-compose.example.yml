@@ -21,5 +21,7 @@ services:
       KOMGA_API_KEY: ${KOMGA_API_KEY:?Set KOMGA_API_KEY in your .env file}
     ports:
       - "8080:80"
+    volumes:
+      - ./thumbs:/var/cache/nginx/thumbs
     depends_on:
       - komga

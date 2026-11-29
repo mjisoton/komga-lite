@@ -320,6 +320,8 @@ async function api(path, options = {}) {
     }
 
     setKomgaUnreachable(false);
+    const method = (fetchOptions.method || "GET").toUpperCase();
+    if (method !== "GET" && !path.endsWith("/list")) allSeriesCache.clear();
 
     if (res.status === 204) return null;
     const text = await res.text();
@@ -536,6 +538,26 @@ function getAutocompleteScopeKey() {
     return state.selectedLibraryId ? String(state.selectedLibraryId) : "__all__";
 }
 
+const VOCAB_KEY = "komga_lite_vocab_v1";
+const VOCAB_TTL_MS = 24 * 60 * 60 * 1000;
+const WARM_KEY = "komga_lite_warm_v1";
+const WARM_INTERVAL_MS = 12 * 60 * 60 * 1000;
+
+function loadStoredVocab(key) {
+    try {
+        const entry = JSON.parse(localStorage.getItem(VOCAB_KEY) || "{}")[key];
+        return entry && Date.now() - entry.ts < VOCAB_TTL_MS ? entry.vocab : null;
+    } catch { return null; }
+}
+
+function storeVocab(key, vocab) {
+    try {
+        const all = JSON.parse(localStorage.getItem(VOCAB_KEY) || "{}");
+        all[key] = { ts: Date.now(), vocab };
+        localStorage.setItem(VOCAB_KEY, JSON.stringify(all));
+    } catch { /* storage full: just refetch next time */ }
+}
+
 async function ensureSearchVocabulary() {
     const key = getAutocompleteScopeKey();
     if (state.autocomplete.indexByLibrary.has(key)) {
@@ -543,6 +565,12 @@ async function ensureSearchVocabulary() {
     }
     if (state.autocomplete.inflightByLibrary.has(key)) {
         return state.autocomplete.inflightByLibrary.get(key);
+    }
+
+    const stored = loadStoredVocab(key);
+    if (stored) {
+        state.autocomplete.indexByLibrary.set(key, stored);
+        return stored;
     }
 
     const promise = (async () => {
@@ -571,6 +599,7 @@ async function ensureSearchVocabulary() {
         };
 
         state.autocomplete.indexByLibrary.set(key, vocab);
+        storeVocab(key, vocab);
         return vocab;
     })().finally(() => {
         state.autocomplete.inflightByLibrary.delete(key);
@@ -725,6 +754,8 @@ async function clearAllAppCaches() {
         // Ignore storage errors
     }
 
+    allSeriesCache.clear();
+    try { localStorage.removeItem(VOCAB_KEY); localStorage.removeItem(WARM_KEY); } catch { /* ignore */ }
     state.autocomplete.indexByLibrary.clear();
     state.autocomplete.inflightByLibrary.clear();
     closeAutocomplete();
@@ -754,7 +785,20 @@ async function clearAllAppCaches() {
 }
 
 // --- Fetch All Pages of Series When Client-Side Filtering or Pre-Warming Is Needed ---
-async function fetchAllMatchingSeries(payload = {}, sort = state.sort) {
+const ALL_SERIES_TTL_MS = 5 * 60 * 1000;
+const allSeriesCache = new Map(); // key -> { ts, promise }
+
+function fetchAllMatchingSeries(payload = {}, sort = state.sort) {
+    const key = `${sort}|${JSON.stringify(payload)}`;
+    const hit = allSeriesCache.get(key);
+    if (hit && Date.now() - hit.ts < ALL_SERIES_TTL_MS) return hit.promise;
+    const promise = fetchAllMatchingSeriesUncached(payload, sort);
+    allSeriesCache.set(key, { ts: Date.now(), promise });
+    promise.catch(() => allSeriesCache.delete(key));
+    return promise;
+}
+
+async function fetchAllMatchingSeriesUncached(payload, sort) {
     const pageSize = 500;
     let currentPage = 0;
     let totalPages = 1;
@@ -885,13 +929,16 @@ async function filterSeriesByPages(seriesList, pagesFilters) {
 // --- Bulk Background Cache Pre-Warmer ---
 function startBackgroundPageCacheWarmer() {
     const gen = ++state.warmer.generation;
+    try {
+        if (Date.now() - Number(localStorage.getItem(WARM_KEY) || 0) < WARM_INTERVAL_MS) return;
+    } catch { /* ignore */ }
 
     setTimeout(async () => {
         if (state.warmer.running || gen !== state.warmer.generation) return;
         state.warmer.running = true;
 
         try {
-            const allSeries = await fetchAllMatchingSeries({}, "lastModified,desc");
+            const allSeries = await fetchAllMatchingSeries({}, "metadata.titleSort,asc");
             if (gen !== state.warmer.generation) return;
 
             const seriesById = new Map();
@@ -904,7 +951,10 @@ function startBackgroundPageCacheWarmer() {
                 }
             }
 
-            if (!hasUncached) return;
+            if (!hasUncached) {
+                localStorage.setItem(WARM_KEY, String(Date.now()));
+                return;
+            }
 
             const allBooks = await fetchAllBooksBulk({});
             if (gen !== state.warmer.generation) return;
@@ -929,6 +979,7 @@ function startBackgroundPageCacheWarmer() {
             if (updated > 0) {
                 savePageCache(state.pageCache);
             }
+            localStorage.setItem(WARM_KEY, String(Date.now()));
         } catch {
             // Ignore background warmer errors
         } finally {

@@ -31,6 +31,10 @@ map "$request_method:$uri" $komga_api_allowed {
     "~^(PATCH|DELETE):/api/v1/client-settings/user$"                   1;
 }
 
+# Thumbnails are cached on disk for 30 days, so Komga is only asked once per image.
+# Mount a volume on /var/cache/nginx/thumbs to keep them across container rebuilds.
+proxy_cache_path /var/cache/nginx/thumbs levels=1:2 keys_zone=thumbs:10m max_size=2g inactive=30d use_temp_path=off;
+
 server {
     listen 80;
     listen [::]:80;
@@ -75,7 +79,11 @@ server {
         proxy_hide_header Cache-Control;
         proxy_hide_header Expires;
         proxy_hide_header Pragma;
-        add_header Cache-Control "public, max-age=2592000" always;
+        proxy_cache thumbs;
+        proxy_cache_key $uri;
+        proxy_cache_valid 200 30d;
+        proxy_ignore_headers Cache-Control Expires Set-Cookie;
+        add_header Cache-Control "public, max-age=2592000, immutable" always;
     }
 
     location /api/ {
