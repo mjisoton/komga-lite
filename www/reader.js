@@ -71,6 +71,7 @@ function openReader(book, { incognito = false, pushHistory = true } = {}) {
         ? book.readProgress.page
         : 1;
 
+    Prefs.setActiveLibrary(book.libraryId);
     teardownVertical();
     Object.assign(state.reader, {
         book,
@@ -169,6 +170,7 @@ async function closeReader({ returnToBookSeries = false } = {}) {
     readerEl("reader").classList.add("hidden");
     document.body.style.overflow = "";
     state.reader.book = null;
+    Prefs.setActiveLibrary("");
     state.reader.incognito = false;
     state.reader.pushedHistory = false;
     setBookUrlParam("");

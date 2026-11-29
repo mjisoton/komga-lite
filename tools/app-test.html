@@ -147,6 +147,15 @@ async function waitFor(fn, ms = 4000) {
         check("close button closes the reader", await waitFor(() => doc.getElementById("reader").classList.contains("hidden")));
         check("no book left in the URL", !w.location.search.includes("book="));
 
+        // Per-library reader settings
+        w.eval('Prefs.setActiveLibrary("LIBMANGA"); Prefs.setLibraryReader(true); Prefs.set("reader", { direction: "rtl" })');
+        check("library override applies", w.eval("Prefs.reader.direction") === "rtl");
+        w.eval('Prefs.setActiveLibrary("LIBCOMICS")');
+        check("other libraries keep the defaults", w.eval("Prefs.reader.direction") === "ltr");
+        w.eval('Prefs.setActiveLibrary("LIBMANGA"); Prefs.setLibraryReader(false)');
+        check("turning it off returns to defaults", w.eval("Prefs.reader.direction") === "ltr" && !w.eval("Prefs.hasLibraryReader"));
+        w.eval('Prefs.setActiveLibrary("")');
+
         // Interface size
         w.eval('Prefs.set("ui", { scale: "compact" })');
         check("interface size applies", doc.documentElement.dataset.scale === "compact");

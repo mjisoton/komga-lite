@@ -68,7 +68,9 @@ function defaultPrefs() {
         ui: {
             touch: defaultsFor(UI_OPTIONS, "touch"),
             desktop: defaultsFor(UI_OPTIONS, "desktop")
-        }
+        },
+        // Optional per-library copies of the reader settings: { [libraryId]: { touch: {...}, desktop: {...} } }
+        libraryReader: {}
     };
 }
 
@@ -97,6 +99,21 @@ function sanitizePrefs(raw) {
             for (const [key, opt] of Object.entries(options)) {
                 if (opt.values.includes(src[key])) prefs[section][deviceClass][key] = src[key];
             }
+        }
+    }
+    const lr = raw.libraryReader;
+    if (lr && typeof lr === "object") {
+        for (const [libId, perDevice] of Object.entries(lr).slice(0, 100)) {
+            const entry = {};
+            for (const deviceClass of ["touch", "desktop"]) {
+                const src = perDevice?.[deviceClass];
+                if (!src || typeof src !== "object") continue;
+                entry[deviceClass] = defaultsFor(READER_OPTIONS, deviceClass);
+                for (const [key, opt] of Object.entries(READER_OPTIONS)) {
+                    if (opt.values.includes(src[key])) entry[deviceClass][key] = src[key];
+                }
+            }
+            if (Object.keys(entry).length) prefs.libraryReader[libId.slice(0, 100)] = entry;
         }
     }
     return prefs;
@@ -133,6 +150,7 @@ function importLegacyPrefs(prefs) {
 const Prefs = (() => {
     let prefs = defaultPrefs();
     let syncTimer = null;
+    let activeLibraryId = "";   // library of the open book, used for per-library reader settings
     let syncState = "pending";  // "pending" | "synced" | "local-only" | "offline"
     const listeners = new Set();
 
@@ -190,13 +208,32 @@ const Prefs = (() => {
     return {
         get all() { return prefs; },
         get browse() { return prefs.browse; },
-        get reader() { return prefs.reader[DEVICE_CLASS]; },
+        get reader() { return prefs.libraryReader[activeLibraryId]?.[DEVICE_CLASS] || prefs.reader[DEVICE_CLASS]; },
+        get activeLibraryId() { return activeLibraryId; },
+        get hasLibraryReader() { return Boolean(prefs.libraryReader[activeLibraryId]?.[DEVICE_CLASS]); },
+        setActiveLibrary(id) { activeLibraryId = id ? String(id) : ""; },
+
+        // Turn per-library reader settings on (copy of the current ones) or off (back to the defaults)
+        setLibraryReader(enabled) {
+            if (!activeLibraryId) return;
+            const entry = prefs.libraryReader[activeLibraryId] || {};
+            if (enabled) entry[DEVICE_CLASS] = { ...prefs.reader[DEVICE_CLASS] };
+            else delete entry[DEVICE_CLASS];
+            if (Object.keys(entry).length) prefs.libraryReader[activeLibraryId] = entry;
+            else delete prefs.libraryReader[activeLibraryId];
+            prefs.updatedAt = Date.now();
+            saveLocal();
+            scheduleSync();
+            notify("local");
+        },
         get ui() { return prefs.ui[DEVICE_CLASS]; },
         get syncState() { return syncState; },
 
         // Update one section, e.g. Prefs.set("browse", { sort: "..." }) or Prefs.set("reader", { fit: "width" })
         set(section, changes) {
-            const target = section === "browse" ? prefs.browse : prefs[section]?.[DEVICE_CLASS];
+            const target = section === "browse" ? prefs.browse
+                : section === "reader" ? (prefs.libraryReader[activeLibraryId]?.[DEVICE_CLASS] || prefs.reader[DEVICE_CLASS])
+                : prefs[section]?.[DEVICE_CLASS];
             if (!target) return;
             let changed = false;
             for (const [k, v] of Object.entries(changes)) {
@@ -215,6 +252,7 @@ const Prefs = (() => {
         resetDevice() {
             const defaults = defaultPrefs();
             prefs.reader[DEVICE_CLASS] = defaults.reader[DEVICE_CLASS];
+            for (const libId of Object.keys(prefs.libraryReader)) delete prefs.libraryReader[libId][DEVICE_CLASS];
             prefs.ui[DEVICE_CLASS] = defaults.ui[DEVICE_CLASS];
             prefs = sanitizePrefs({ ...prefs, updatedAt: Date.now() });
             saveLocal();

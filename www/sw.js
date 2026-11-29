@@ -1,11 +1,11 @@
-const CACHE_NAME = "komga-lite-shell-v6";
+const CACHE_NAME = "komga-lite-shell-v7";
 const SHELL_ASSETS = [
     "/",
     "/index.html",
-    "/style.css?v=6",
-    "/settings.js?v=6",
-    "/app.js?v=6",
-    "/reader.js?v=6",
+    "/style.css?v=7",
+    "/settings.js?v=7",
+    "/app.js?v=7",
+    "/reader.js?v=7",
     "/manifest.webmanifest",
     "/placeholder.svg",
     "/icons/icon.svg",

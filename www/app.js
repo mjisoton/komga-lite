@@ -1865,6 +1865,17 @@ function settingRowHtml(section, field, current) {
         </label>`;
 }
 
+function libraryToggleHtml() {
+    if (!Prefs.activeLibraryId) return "";
+    const lib = state.libraries.find(l => String(l.id) === Prefs.activeLibraryId);
+    const name = lib ? lib.name : "this library";
+    return `
+        <label class="setting-row" for="set-library-reader">
+            <span>Separate reader settings for <strong>${escapeHtml(name)}</strong></span>
+            <input type="checkbox" class="switch" id="set-library-reader" ${Prefs.hasLibraryReader ? "checked" : ""}>
+        </label>`;
+}
+
 function renderSettingsModal() {
     const r = Prefs.reader;
     const syncText = {
@@ -1877,6 +1888,7 @@ function renderSettingsModal() {
     document.getElementById("settings-body").innerHTML = `
         <section class="settings-section">
             <h3>Reader <span class="muted">· ${escapeHtml(DEVICE_LABEL)}</span></h3>
+            ${libraryToggleHtml()}
             ${READER_SETTING_FIELDS.filter(f => !f.when || f.when(r)).map(f => settingRowHtml("reader", f, r[f.key])).join("")}
         </section>
         <section class="settings-section">
@@ -1902,6 +1914,11 @@ function closeSettingsModal() {
 
 function onSettingChanged(e) {
     const el = e.target;
+    if (el.id === "set-library-reader") {
+        Prefs.setLibraryReader(el.checked);
+        renderSettingsModal();
+        return;
+    }
     const { section, key } = el.dataset;
     if (!section || !key) return;
     let value;
