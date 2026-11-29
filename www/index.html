@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#1a1d24">
+    <title>Komga Lite</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a1d24'/%3E%3Crect x='13' y='10' width='38' height='44' rx='5' fill='%23111317' stroke='%23f59e0b' stroke-width='3'/%3E%3Cpath d='M21 10v44' stroke='%23f59e0b' stroke-width='2.5'/%3E%3Cpath d='M39 20l-9 13h7l-3 11 10-14h-7z' fill='%23f59e0b'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="style.css?v=2">
+</head>
+<body>
+    <header id="topbar">
+        <div class="brand" id="home-btn">Komga<span>Lite</span></div>
+        <nav id="library-tabs" class="tabs"></nav>
+        <div class="search-wrap">
+            <input
+                type="search"
+                id="search-input"
+                placeholder='Search or flags: tag:"suspense" -tag:"fun" artist:"twain" books:>5...'
+                autocomplete="off"
+                spellcheck="false"
+            >
+            <button id="search-help-btn" type="button" title="Search flags help">?</button>
+            <button id="clear-cache-btn" type="button" title="Clear all app caches" aria-label="Clear all app caches">↻</button>
+            <div id="search-autocomplete" class="autocomplete-list hidden"></div>
+        </div>
+    </header>
+
+    <div id="connection-banner" class="connection-banner hidden" role="alert">
+        <span id="connection-banner-text">Komga instance unreachable. Check your connection or Komga server status.</span>
+        <button id="connection-retry-btn" class="btn" type="button">Retry</button>
+    </div>
+
+    <main id="app">
+        <!-- Series Grid View -->
+        <section id="view-series">
+            <div class="toolbar">
+                <div id="status-filters" class="pill-group">
+                    <button class="pill active" data-status="">All</button>
+                    <button class="pill" data-status="UNREAD">Unread</button>
+                    <button class="pill" data-status="IN_PROGRESS">Reading</button>
+                    <button class="pill" data-status="READ">Read</button>
+                </div>
+                <div class="toolbar-right">
+                    <span id="results-count" class="results-count muted"></span>
+                    <label class="muted" for="page-size-select">Per page:</label>
+                    <select id="page-size-select">
+                        <option value="20">20</option>
+                        <option value="40" selected>40</option>
+                        <option value="80">80</option>
+                        <option value="120">120</option>
+                    </select>
+                    <select id="sort-select">
+                        <option value="metadata.titleSort,asc">Title (A–Z)</option>
+                        <option value="metadata.titleSort,desc">Title (Z–A)</option>
+                        <option value="lastModified,desc">Recently Updated</option>
+                        <option value="created,desc">Recently Added</option>
+                        <option value="booksCount,asc">Book Count (Low → High)</option>
+                        <option value="booksCount,desc">Book Count (High → Low)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="series-grid" class="grid"></div>
+            <div id="pagination" class="pagination"></div>
+        </section>
+
+        <!-- Series Detail / Books View -->
+        <section id="view-books" class="hidden">
+            <div class="detail-header">
+                <button id="back-to-series" class="btn" type="button">← Back</button>
+                <div class="detail-title-group">
+                    <h1 id="series-title"></h1>
+                    <p id="series-meta" class="muted"></p>
+                </div>
+                <div class="detail-actions">
+                    <button id="series-add-collection" class="btn" type="button">+ Collection</button>
+                    <button id="series-mark-read" class="btn" type="button">Mark Series Read</button>
+                    <button id="series-mark-unread" class="btn" type="button">Mark Series Unread</button>
+                </div>
+            </div>
+            <div id="series-info" class="series-info hidden"></div>
+            <p id="series-summary" class="summary"></p>
+            <div id="books-grid" class="grid"></div>
+        </section>
+    </main>
+
+    <!-- Search Flags Help Modal -->
+    <div id="help-modal" class="modal-backdrop hidden">
+        <div class="modal modal-wide">
+            <div class="modal-header">
+                <h2>Search &amp; Filter Syntax</h2>
+                <button id="help-modal-close" class="btn" type="button">✕</button>
+            </div>
+            <p class="muted">Combine plain keywords with one or more filter flags. Wrap multi-word values in double quotes.</p>
+            <div class="help-table">
+                <div class="help-row">
+                    <div class="help-codes"><code>books:5</code> <code>books:&gt;5</code> <code>books:&lt;=10</code></div>
+                    <div class="help-desc">Filter series by issue count (<code>=</code>, <code>&gt;</code>, <code>&lt;</code>, <code>&gt;=</code>, <code>&lt;=</code>).</div>
+                </div>
+                <div class="help-row">
+                    <div class="help-codes"><code>pages:120</code> <code>pages:&gt;=300</code> <code>pages:&lt;50</code></div>
+                    <div class="help-desc">Filter series by total page count across all issues.</div>
+                </div>
+                <div class="help-row">
+                    <div class="help-codes"><code>tag:horror</code> <code>-tag:"fun"</code></div>
+                    <div class="help-desc">Include or exclude (<code>-tag:</code>) tags. Cumulative — use multiple in one search.</div>
+                </div>
+                <div class="help-row">
+                    <div class="help-codes"><code>artist:"twain"</code> <code>author:smith</code></div>
+                    <div class="help-desc">Case-insensitive substring match across creators (cumulative).</div>
+                </div>
+                <div class="help-row">
+                    <div class="help-codes"><code>status:unread|read|reading</code></div>
+                    <div class="help-desc">Filter by reading status.</div>
+                </div>
+                <div class="help-row">
+                    <div class="help-codes"><code>genre:name</code> <code>publisher:name</code></div>
+                    <div class="help-desc">Match genre or publisher (prefix with <code>-</code> to exclude).</div>
+                </div>
+                <div class="help-row">
+                    <div class="help-codes"><code>complete:true|false</code></div>
+                    <div class="help-desc">Filter by series completion status.</div>
+                </div>
+            </div>
+            <div class="help-example">
+                <strong>Example:</strong> <code>tag:"suspense" -tag:"fun" artist:"twain" books:&gt;=2</code>
+            </div>
+            <div class="modal-footer">
+                <button id="help-modal-ok" class="btn primary" type="button">Got it</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add to Collection Modal -->
+    <div id="collection-modal" class="modal-backdrop hidden">
+        <div class="modal">
+            <div class="modal-header">
+                <h2 id="collection-modal-title">Add to Collection</h2>
+                <button id="collection-modal-close" class="btn" type="button">✕</button>
+            </div>
+            <p id="collection-modal-series" class="muted"></p>
+            <div id="collection-list" class="collection-list"></div>
+            <div class="modal-footer">
+                <button id="collection-refresh" class="btn" type="button">Refresh</button>
+                <button id="collection-cancel" class="btn" type="button">Cancel</button>
+                <button id="collection-save" class="btn primary" type="button">Save</button>
+            </div>
+        </div>
+    </div>
+
+<!-- Fullscreen CBZ Reader Overlay -->
+    <div id="reader" class="reader hidden">
+        <div id="reader-hud-top" class="reader-hud top">
+            <button id="reader-close" class="btn" type="button">✕ Close<span class="key-hint"> (Esc)</span></button>
+            <div class="reader-title-wrap">
+                <span id="reader-title" class="reader-title"></span>
+                <span id="reader-incognito-badge" class="incognito-pill hidden">Incognito</span>
+            </div>
+            <div class="reader-controls">
+                <button id="reader-fs-btn" class="btn" type="button" title="Toggle Fullscreen">Fullscreen</button>
+                <button id="reader-fit-btn" class="btn" type="button" title="Toggle Fit Height / Fit Width">Fit: Height</button>
+                <button id="reader-mark-unread" class="btn" type="button">Mark Unread</button>
+                <button id="reader-mark-read" class="btn primary" type="button">Mark Read</button>
+            </div>
+        </div>
+
+        <div id="reader-stage" class="reader-stage fit-height">
+            <div id="zone-prev" class="click-zone left" title="Previous Page"></div>
+            <img id="reader-img" alt="Comic page">
+            <div id="zone-next" class="click-zone right" title="Next Page"></div>
+        </div>
+
+        <div id="reader-hud-bottom" class="reader-hud bottom">
+            <button id="page-prev" class="btn" type="button">← Prev</button>
+            <input type="range" id="page-slider" min="1" max="1" value="1">
+            <span id="page-indicator">1 / 1</span>
+            <button id="page-next" class="btn" type="button">Next →</button>
+        </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+    <script src="app.js?v=2"></script>
+</body>
+</html>

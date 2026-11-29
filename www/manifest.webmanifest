@@ -1,0 +1,19 @@
+{
+  "name": "Komga Lite",
+  "short_name": "Komga Lite",
+  "description": "Lightweight web client and CBZ reader for Komga",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#111317",
+  "theme_color": "#1a1d24",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a1d24'/%3E%3Crect x='13' y='10' width='38' height='44' rx='5' fill='%23111317' stroke='%23f59e0b' stroke-width='3'/%3E%3Cpath d='M21 10v44' stroke='%23f59e0b' stroke-width='2.5'/%3E%3Cpath d='M39 20l-9 13h7l-3 11 10-14h-7z' fill='%23f59e0b'/%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

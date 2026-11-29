@@ -1,0 +1,39 @@
+#!/bin/sh
+# Validates Komga Lite settings and prepares values for the nginx templates.
+# Sourced by the nginx image entrypoint before templates are rendered.
+
+if [ -z "${KOMGA_API_KEY:-}" ]; then
+    echo "Komga Lite: ERROR - KOMGA_API_KEY is not set. Create an API key in Komga (Account settings > API Keys) and pass it as an environment variable." >&2
+    exit 1
+fi
+
+case "$KOMGA_API_KEY" in
+    *[!A-Za-z0-9_-]*)
+        echo "Komga Lite: ERROR - KOMGA_API_KEY contains invalid characters." >&2
+        exit 1
+        ;;
+esac
+
+KOMGA_URL="${KOMGA_URL:-http://komga:25600}"
+# Strip trailing slashes
+while [ "${KOMGA_URL%/}" != "$KOMGA_URL" ]; do KOMGA_URL="${KOMGA_URL%/}"; done
+
+case "$KOMGA_URL" in
+    http://*|https://*) ;;
+    *)
+        echo "Komga Lite: ERROR - KOMGA_URL must start with http:// or https:// (got '$KOMGA_URL')." >&2
+        exit 1
+        ;;
+esac
+export KOMGA_URL
+
+# DNS server used by nginx to find Komga (Docker's embedded DNS by default)
+if [ -z "${KOMGA_RESOLVER:-}" ]; then
+    KOMGA_RESOLVER=$(awk '/^nameserver/ { ns = $2; if (ns ~ /:/) ns = "[" ns "]"; print ns; exit }' /etc/resolv.conf)
+fi
+export KOMGA_RESOLVER="${KOMGA_RESOLVER:-127.0.0.11}"
+
+# Only substitute our own variables in templates
+export NGINX_ENVSUBST_FILTER="^KOMGA_"
+
+echo "Komga Lite: forwarding API requests to $KOMGA_URL"

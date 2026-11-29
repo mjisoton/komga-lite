@@ -1,0 +1,9 @@
+# Secrets & personal setup - never commit
+.env
+docker-compose.yml
+docker-compose.override.yml
+
+# Editor / OS files
+.vscode/
+.idea/
+.DS_Store

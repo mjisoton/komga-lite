@@ -1,0 +1,24 @@
+# Shared proxy settings for requests forwarded to Komga (included by default.conf).
+
+if ($komga_api_allowed = 0) {
+    return 403;
+}
+
+# The upstream is resolved at request time, so Komga Lite starts even if Komga is still down.
+# $uri is the normalized path already checked by the allowlist above.
+proxy_pass ${KOMGA_URL}$uri$is_args$args;
+proxy_http_version 1.1;
+proxy_ssl_server_name on;
+
+proxy_set_header X-API-Key "${KOMGA_API_KEY}";
+# Never forward the browser's own credentials - only the API key is used
+proxy_set_header Authorization "";
+proxy_set_header Cookie "";
+proxy_hide_header Set-Cookie;
+
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+
+proxy_connect_timeout 5s;
+proxy_buffering off;
