@@ -730,19 +730,6 @@ textarea,
     max-width: none;
 }
 
-.click-zone {
-    position: fixed;
-    top: 52px;
-    bottom: 52px;
-    width: 28%;
-    z-index: 105;
-    cursor: pointer;
-    -webkit-touch-callout: none;
-    user-select: none;
-    -webkit-user-select: none;
-}
-.click-zone.left { left: 0; }
-.click-zone.right { right: 0; }
 
 /* Toast */
 .toast {

@@ -13,7 +13,8 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
-WWW = Path(__file__).resolve().parent.parent / "www"
+TOOLS = Path(__file__).resolve().parent
+WWW = TOOLS.parent / "www"
 
 LIBRARIES = [
     {"id": "LIBCOMICS", "name": "Comics"},
@@ -258,6 +259,11 @@ class Handler(BaseHTTPRequestHandler):
         return (700, 1050) if n % 2 else (1600, 2400)  # low-res and high-res pages
 
     def static(self, p):
+        if p.startswith("/__tools/"):  # dev-only test pages
+            path = (TOOLS / p[len("/__tools/"):]).resolve()
+            if path.is_file() and TOOLS in path.parents:
+                return self.send(200, path.read_bytes(), mimetypes.guess_type(path.name)[0] or "text/plain")
+            return self.send(404, b"not found", "text/plain")
         path = (WWW / p.lstrip("/")).resolve()
         if p == "/" or not path.is_file() or WWW not in path.parents:
             path = WWW / "index.html"

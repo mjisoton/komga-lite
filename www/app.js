@@ -1727,6 +1727,50 @@ for (let offset = 1; offset <= 10; offset++) {
     }
 }
 
+// --- Reader Gesture Helpers ---
+const TAP_ZONE_RATIO = 0.28;
+const SWIPE_MIN_X = 70;
+const SWIPE_MIN_DOWN = 95;
+const EDGE_TOLERANCE = 3;
+
+// Which sides of the page are already fully visible (nothing left to scroll in that direction)
+function getStageScrollEdges(stage) {
+    const maxX = stage.scrollWidth - stage.clientWidth;
+    const maxY = stage.scrollHeight - stage.clientHeight;
+    return {
+        left: stage.scrollLeft <= EDGE_TOLERANCE,
+        right: stage.scrollLeft >= maxX - EDGE_TOLERANCE,
+        top: stage.scrollTop <= EDGE_TOLERANCE,
+        bottom: stage.scrollTop >= maxY - EDGE_TOLERANCE
+    };
+}
+
+// Decide what a one-finger swipe does. "edges" = scroll edges at the moment the finger touched down:
+// a swipe only turns the page if the page was already scrolled to that edge, otherwise it just scrolls.
+function decideSwipeAction(dx, dy, edges) {
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    if (absX >= SWIPE_MIN_X && absX > absY * 1.35) {
+        if (dx < 0 && edges.right) return "next";
+        if (dx > 0 && edges.left) return "prev";
+        return null;
+    }
+    if (dy >= SWIPE_MIN_DOWN && absY > absX * 1.35 && edges.top) {
+        return "close";
+    }
+    return null;
+}
+
+function getTapZone(x, width) {
+    if (x < width * TAP_ZONE_RATIO) return "prev";
+    if (x > width * (1 - TAP_ZONE_RATIO)) return "next";
+    return "middle";
+}
+
+function isPinchZoomed() {
+    return Boolean(window.visualViewport && window.visualViewport.scale > 1.01);
+}
+
 const FIT_MODE_LABELS = {
     height: "Fit: Height",
     width: "Fit: Width",
@@ -1995,72 +2039,65 @@ state.searchQuery = e.target.value;
 
     // Reader Controls
     document.getElementById("reader-close").onclick = () => closeReader();
-    document.getElementById("zone-prev").onclick = () => turnPage(-1);
-    document.getElementById("zone-next").onclick = () => turnPage(1);
     document.getElementById("page-prev").onclick = () => turnPage(-1);
     document.getElementById("page-next").onclick = () => turnPage(1);
-    document.getElementById("reader-img").onclick = toggleReaderHud;
-// Reader Touch Gestures (Swipe Left/Right for Pages, Swipe Down to Close)
+
+    // Reader taps & gestures. Taps: left side = previous, right side = next, middle = toggle toolbars.
+    // Swipes are edge-aware so they never fight with scrolling a page that is bigger than the screen.
     const readerStage = document.getElementById("reader-stage");
-    let touchStartX = 0;
-    let touchStartY = 0;
-    let touchStartScrollTop = 0;
-    let touchTracking = false;
+    let touchStart = null;
     let suppressNextClick = false;
 
     readerStage.addEventListener("touchstart", (e) => {
-        if (!state.reader.book || e.touches.length !== 1) {
-            touchTracking = false;
+        if (!state.reader.book || e.touches.length !== 1 || isPinchZoomed()) {
+            touchStart = null;
             return;
         }
         const t = e.touches[0];
-        touchStartX = t.clientX;
-        touchStartY = t.clientY;
-        touchStartScrollTop = readerStage.scrollTop;
-        touchTracking = true;
+        touchStart = { x: t.clientX, y: t.clientY, edges: getStageScrollEdges(readerStage) };
+    }, { passive: true });
+
+    readerStage.addEventListener("touchmove", (e) => {
+        // A second finger means pinch/zoom - never treat it as a swipe
+        if (e.touches.length > 1) touchStart = null;
     }, { passive: true });
 
     readerStage.addEventListener("touchend", (e) => {
-        if (!touchTracking || !state.reader.book || e.changedTouches.length !== 1) {
-            touchTracking = false;
+        if (!touchStart || !state.reader.book || e.changedTouches.length !== 1) {
+            touchStart = null;
             return;
         }
-        touchTracking = false;
-
         const t = e.changedTouches[0];
-        const dx = t.clientX - touchStartX;
-        const dy = t.clientY - touchStartY;
-        const absX = Math.abs(dx);
-        const absY = Math.abs(dy);
+        const action = decideSwipeAction(t.clientX - touchStart.x, t.clientY - touchStart.y, touchStart.edges);
+        touchStart = null;
+        if (!action) return;
 
-        const horizThreshold = 70;
-        const downThreshold = 95;
-
-        if (absX >= horizThreshold && absX > absY * 1.35) {
-            suppressNextClick = true;
-            setTimeout(() => { suppressNextClick = false; }, 250);
-            if (dx < 0) {
-                turnPage(1);
-            } else {
-                turnPage(-1);
-            }
-            return;
-        }
-
-        if (dy >= downThreshold && absY > absX * 1.35 && touchStartScrollTop <= 5 && readerStage.scrollTop <= 5) {
-            suppressNextClick = true;
-            setTimeout(() => { suppressNextClick = false; }, 250);
-            closeReader();
-        }
+        suppressNextClick = true;
+        setTimeout(() => { suppressNextClick = false; }, 250);
+        if (action === "next") turnPage(1);
+        else if (action === "prev") turnPage(-1);
+        else if (action === "close") closeReader();
     }, { passive: true });
 
-    document.getElementById("reader-img").addEventListener("click", (e) => {
+    readerStage.addEventListener("touchcancel", () => { touchStart = null; }, { passive: true });
+
+    readerStage.addEventListener("click", (e) => {
+        if (!state.reader.book) return;
         if (suppressNextClick) {
-            e.preventDefault();
-            e.stopImmediatePropagation();
             suppressNextClick = false;
+            return;
         }
-    }, true);
+        const zone = getTapZone(e.clientX, window.innerWidth);
+        if (zone === "prev") turnPage(-1);
+        else if (zone === "next") turnPage(1);
+        else toggleReaderHud();
+    });
+
+    // Desktop: arrow cursors hint that the sides of the page turn pages
+    readerStage.addEventListener("mousemove", (e) => {
+        const zone = getTapZone(e.clientX, window.innerWidth);
+        readerStage.style.cursor = zone === "prev" ? "w-resize" : zone === "next" ? "e-resize" : "";
+    });
 
     document.getElementById("reader-fs-btn").onclick = async () => {
         if (document.fullscreenElement) await exitReaderFullscreen();

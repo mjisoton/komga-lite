@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<!-- Dev-only test for reader taps & swipes. Run with: python3 tools/mock_komga.py, then open
+     http://127.0.0.1:8099/__tools/reader-gesture-test.html (results are printed on the page). -->
+<html>
+<head><meta charset="UTF-8"><title>Reader gesture test</title>
+<style>body{background:#222;color:#eee;font:14px monospace} iframe{border:1px solid #555}</style></head>
+<body>
+<iframe id="f" width="390" height="844" src="/?book=B0000N01"></iframe>
+<pre id="out">running...</pre>
+<script>
+const out = [];
+let failures = 0;
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const check = (name, cond) => { out.push(`${cond ? "PASS" : "FAIL"}  ${name}`); if (!cond) failures++; };
+
+async function waitFor(fn, ms = 3000) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) { try { if (fn()) return true; } catch {} await sleep(50); }
+    return false;
+}
+
+(async () => {
+    const f = document.getElementById("f");
+    await new Promise(r => f.addEventListener("load", r, { once: true }));
+    const w = f.contentWindow;
+    const doc = f.contentDocument;
+    const ev = (code) => w.eval(code);
+    const stage = () => doc.getElementById("reader-stage");
+    const img = () => doc.getElementById("reader-img");
+    const page = () => ev("state.reader.page");
+    const readerOpen = () => !doc.getElementById("reader").classList.contains("hidden");
+    const imgReady = () => img().complete && img().naturalWidth > 0;
+
+    function swipe(dx, dy, fingers = 1) {
+        const el = stage();
+        const x0 = 195, y0 = 400;
+        const mk = (id, x, y) => new w.Touch({ identifier: id, target: el, clientX: x, clientY: y });
+        const startTouches = Array.from({ length: fingers }, (_, i) => mk(i, x0 + i * 40, y0));
+        el.dispatchEvent(new w.TouchEvent("touchstart", { touches: startTouches, changedTouches: startTouches, bubbles: true }));
+        const moved = startTouches.map((t, i) => mk(i, x0 + i * 40 + dx, y0 + dy));
+        el.dispatchEvent(new w.TouchEvent("touchmove", { touches: moved, changedTouches: moved, bubbles: true }));
+        el.dispatchEvent(new w.TouchEvent("touchend", { touches: [], changedTouches: [moved[0]], bubbles: true }));
+    }
+    function tap(x) {
+        stage().dispatchEvent(new w.MouseEvent("click", { clientX: x, clientY: 400, bubbles: true }));
+    }
+
+    try {
+        check("reader opens", await waitFor(() => readerOpen() && imgReady()));
+        await sleep(200);
+        const s = stage();
+        check(`fit height: page fills full height (img ${img().clientHeight}px, stage ${s.clientHeight}px)`,
+              Math.abs(img().clientHeight - s.clientHeight) <= 1);
+        check(`fit height: page wider than phone -> scrollable sideways (${s.scrollWidth} > ${s.clientWidth})`,
+              s.scrollWidth > s.clientWidth);
+
+        // Mid-page: swiping must scroll, not turn the page
+        s.scrollLeft = 0;
+        swipe(-150, 0);
+        await sleep(100);
+        check("swipe left while NOT at right edge -> stays on page 1", page() === 1);
+
+        s.scrollLeft = s.scrollWidth;
+        await sleep(50);
+        swipe(-150, 0);
+        await waitFor(() => page() === 2);
+        check("swipe left at right edge -> next page", page() === 2);
+        check("new page starts scrolled to the left/top", s.scrollLeft === 0 && s.scrollTop === 0);
+
+        s.scrollLeft = 100;
+        swipe(150, 0);
+        await sleep(100);
+        check("swipe right while NOT at left edge -> stays on page 2", page() === 2);
+
+        s.scrollLeft = 0;
+        swipe(150, 0);
+        await waitFor(() => page() === 1);
+        check("swipe right at left edge -> previous page", page() === 1);
+
+        swipe(-150, 0, 2);
+        await sleep(100);
+        check("two-finger swipe (pinch) never turns the page", page() === 1);
+
+        swipe(-20, 40);
+        await sleep(100);
+        check("tiny movement does nothing", page() === 1 && readerOpen());
+
+        // Taps
+        tap(20);   // left side on page 1 -> no previous page
+        tap(370);
+        await waitFor(() => page() === 2);
+        check("tap right side -> next page", page() === 2);
+        tap(20);
+        await waitFor(() => page() === 1);
+        check("tap left side -> previous page", page() === 1);
+        const hudBefore = ev("state.reader.hudVisible");
+        tap(195);
+        check("tap middle -> toggles toolbars", ev("state.reader.hudVisible") !== hudBefore);
+        tap(195);
+
+        // Fit width in landscape: page taller than screen -> swipe down only closes at the top
+        f.width = 844; f.height = 390;
+        ev('applyReaderFitMode("width")');
+        await sleep(300);
+        check(`fit width: page fills full width (img ${img().clientWidth}px, stage ${s.clientWidth}px)`,
+              Math.abs(img().clientWidth - s.clientWidth) <= 1);
+        check(`fit width: page taller than landscape screen (${s.scrollHeight} > ${s.clientHeight})`,
+              s.scrollHeight > s.clientHeight);
+        s.scrollTop = 200;
+        await sleep(50);
+        swipe(0, 200);
+        await sleep(100);
+        check("swipe down while scrolled down -> reader stays open", readerOpen());
+        swipe(-150, 0);
+        await waitFor(() => page() === 2);
+        check("fit width: no sideways scroll, so swipe left -> next page", page() === 2);
+        swipe(150, 0);
+        await waitFor(() => page() === 1);
+        f.width = 390; f.height = 844;
+        await sleep(300);
+
+        // Fit screen: whole page visible -> plain swipes turn pages
+        ev('applyReaderFitMode("screen")');
+        await sleep(200);
+        check("fit screen: no scrolling needed", s.scrollWidth <= s.clientWidth && s.scrollHeight <= s.clientHeight);
+        swipe(-150, 0);
+        await waitFor(() => page() === 2);
+        check("fit screen: swipe left -> next page", page() === 2);
+
+        s.scrollTop = 0;
+        swipe(0, 200);
+        await waitFor(() => !readerOpen());
+        check("swipe down at top -> closes reader", !readerOpen());
+    } catch (err) {
+        check(`test crashed: ${err.message}`, false);
+    }
+
+    out.push(failures ? `\n${failures} FAILED` : "\nALL PASSED");
+    document.getElementById("out").textContent = out.join("\n");
+    document.title = failures ? "FAILED" : "PASSED";
+})();
+</script>
+</body>
+</html>
