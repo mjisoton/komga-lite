@@ -117,9 +117,16 @@ textarea,
     min-width: 240px;
 }
 
+.search-field {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+}
+
 #search-input {
     width: 100%;
-    padding: 0.45rem 0.75rem;
+    padding: 0.45rem 2rem 0.45rem 0.75rem;
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -129,6 +136,31 @@ textarea,
 #search-input:focus {
     outline: none;
     border-color: var(--accent);
+}
+/* Our own clear button replaces the native one (Firefox has none) */
+#search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+
+#search-clear-btn {
+    position: absolute;
+    top: 50%;
+    right: 0.3rem;
+    transform: translateY(-50%);
+    width: 1.6rem;
+    height: 1.6rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+#search-clear-btn:hover,
+#search-clear-btn:focus-visible {
+    color: var(--text);
+    background: var(--surface-hover);
+    outline: none;
 }
 
 #search-help-btn,
@@ -224,6 +256,72 @@ textarea,
     align-items: center;
     gap: 0.5rem;
     flex-wrap: wrap;
+}
+
+/* Library tasks menu */
+.ops-wrap { position: relative; flex-shrink: 0; }
+#ops-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    white-space: nowrap;
+}
+.ops-caret { font-size: 0.7rem; color: var(--muted); }
+.ops-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 70;
+    width: 18rem;
+    max-width: calc(100vw - 1.5rem);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+    padding: 0.3rem;
+}
+.ops-menu-title {
+    padding: 0.35rem 0.55rem 0.4rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--accent);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.ops-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    width: 100%;
+    padding: 0.45rem 0.55rem;
+    background: none;
+    border: none;
+    border-radius: var(--radius);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+}
+.ops-item:hover:not(:disabled),
+.ops-item:focus-visible {
+    background: var(--surface-hover);
+    outline: none;
+}
+.ops-item:disabled { opacity: 0.5; cursor: default; }
+.ops-item-label { font-size: 0.85rem; font-weight: 500; }
+.ops-item-desc { font-size: 0.75rem; color: var(--muted); }
+.ops-item.danger .ops-item-label { color: #fca5a5; }
+.ops-item.confirming { background: rgba(239, 68, 68, 0.16); }
+.ops-item.confirming .ops-item-label { color: var(--danger); font-weight: 600; }
+.ops-menu-note {
+    border-top: 1px solid var(--border);
+    margin-top: 0.3rem;
+    padding: 0.4rem 0.55rem 0.2rem;
+    font-size: 0.72rem;
+    color: var(--muted);
 }
 
 .results-count {
@@ -838,6 +936,9 @@ textarea,
         display: none;
     }
 
+    #ops-btn { padding: 0.35rem 0.5rem; font-size: 0.78rem; }
+    .ops-label { display: none; }
+
     #page-size-select,
     #sort-select {
         padding: 0.35rem 0.5rem;
@@ -1047,6 +1148,15 @@ textarea,
 }
 .settings-sync {
     font-size: 0.78rem;
+}
+.setting-row small {
+    display: block;
+    margin-top: 0.1rem;
+    font-size: 0.75rem;
+}
+#settings-title .muted {
+    font-size: 0.9em;
+    font-weight: 400;
 }
 
 /* On/off switch */

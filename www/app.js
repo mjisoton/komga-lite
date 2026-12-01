@@ -7,6 +7,12 @@ function saveSearchQuery(query) { Prefs.set("browse", { search: query || "" }); 
 function savePageSize(size) { Prefs.set("browse", { size }); }
 function saveLibraryId(libId) { Prefs.set("browse", { libraryId: libId || "" }); }
 function saveStatusFilter(status) { Prefs.set("browse", { status: status || "" }); }
+// Infinite scroll is chosen per library
+function syncSearchClearButton() {
+    document.getElementById("search-clear-btn")
+        .classList.toggle("hidden", !document.getElementById("search-input").value);
+}
+function isInfiniteScroll() { return Prefs.browseFor(state.selectedLibraryId).infiniteScroll; }
 
 function loadPageCache() {
     try {
@@ -671,6 +677,7 @@ function applyAutocompleteSuggestion(value) {
     const currentVal = inputEl.value;
     const nextVal = currentVal.slice(0, token.start) + replacement + currentVal.slice(token.end);
     inputEl.value = nextVal;
+    syncSearchClearButton();
 
     const nextCaret = token.start + replacement.length;
     inputEl.setSelectionRange(nextCaret, nextCaret);
@@ -1138,6 +1145,81 @@ function selectLibrary(libId) {
     reloadCurrentView();
 }
 
+// --- Library tasks (scan, analyze, ...) ---
+// Komga queues these and answers at once (202), then runs them in the background, so the app
+// stays usable however long they take. Komga only accepts them from admin users.
+const LIBRARY_TASKS = [
+    { id: "scan", label: "Scan library files", desc: "Find new, changed and removed files", path: "scan" },
+    { id: "deep-scan", label: "Deep scan", desc: "Re-check every file, even unchanged ones (slower)", path: "scan?deep=true" },
+    { id: "refresh", label: "Refresh metadata", desc: "Re-read metadata from files and sidecars", path: "metadata/refresh" },
+    { id: "analyze", label: "Analyze", desc: "Re-read page counts and file contents (slow)", path: "analyze" },
+    { id: "empty-trash", label: "Empty trash", desc: "Remove books and series whose files are gone", path: "empty-trash", confirm: true }
+];
+let opsConfirmTask = "";
+
+function opsTargetLibraries() {
+    return state.selectedLibraryId
+        ? state.libraries.filter(l => String(l.id) === state.selectedLibraryId)
+        : state.libraries;
+}
+
+function renderOpsMenu() {
+    const libs = opsTargetLibraries();
+    const target = state.selectedLibraryId
+        ? libraryName(state.selectedLibraryId)
+        : `All libraries (${libs.length})`;
+    document.getElementById("ops-menu").innerHTML = `
+        <div class="ops-menu-title">${escapeHtml(target)}</div>
+        ${LIBRARY_TASKS.map(t => {
+            const confirming = opsConfirmTask === t.id;
+            return `
+            <button type="button" role="menuitem" class="ops-item${t.confirm ? " danger" : ""}${confirming ? " confirming" : ""}" data-task="${t.id}" ${libs.length ? "" : "disabled"}>
+                <span class="ops-item-label">${escapeHtml(confirming ? `Click again to ${t.label.toLowerCase()}` : t.label)}</span>
+                <span class="ops-item-desc">${escapeHtml(t.desc)}</span>
+            </button>`;
+        }).join("")}
+        <div class="ops-menu-note">Runs on the Komga server in the background.</div>`;
+}
+
+function isOpsMenuOpen() {
+    return !document.getElementById("ops-menu").classList.contains("hidden");
+}
+
+function setOpsMenuOpen(open) {
+    opsConfirmTask = "";
+    if (open) renderOpsMenu();
+    document.getElementById("ops-menu").classList.toggle("hidden", !open);
+    document.getElementById("ops-btn").setAttribute("aria-expanded", String(open));
+    if (open) document.querySelector("#ops-menu .ops-item")?.focus();
+}
+
+async function runLibraryTask(taskId) {
+    const task = LIBRARY_TASKS.find(t => t.id === taskId);
+    const libs = opsTargetLibraries();
+    if (!task || !libs.length) return;
+    if (task.confirm && opsConfirmTask !== task.id) {
+        opsConfirmTask = task.id;
+        renderOpsMenu();
+        document.querySelector(`#ops-menu [data-task="${task.id}"]`)?.focus();
+        return;
+    }
+    setOpsMenuOpen(false);
+
+    const results = await Promise.allSettled(libs.map(lib =>
+        api(`/libraries/${encodeURIComponent(lib.id)}/${task.path}`, { method: "POST", timeoutMs: 10000 })));
+    const failed = results.filter(r => r.status === "rejected");
+    const target = libs.length === 1 ? libs[0].name : `${libs.length} libraries`;
+    if (!failed.length) {
+        showToast(`${task.label}: started for ${target}. Komga runs it in the background.`);
+    } else if (failed.some(r => /^API 403\b/.test(r.reason?.message || ""))) {
+        showToast(`${task.label}: Komga refused. The API key's user must be a Komga admin.`);
+    } else if (failed.length < results.length) {
+        showToast(`${task.label}: started for ${results.length - failed.length} of ${libs.length} libraries.`);
+    } else {
+        showToast(`${task.label}: could not reach Komga.`);
+    }
+}
+
 function syncStatusPillsUI() {
     document.querySelectorAll("#status-filters .pill").forEach(p => {
         p.classList.toggle("active", p.dataset.status === state.statusFilter);
@@ -1279,7 +1361,7 @@ function renderCollectionsGrid(cols) {
 // options.upToCurrentPage: reload everything shown so far in one go (keeps scroll position when coming back)
 async function loadSeries({ append = false, upToCurrentPage = false } = {}) {
     const grid = document.getElementById("series-grid");
-    const infinite = Prefs.browse.infiniteScroll;
+    const infinite = isInfiniteScroll();
     const gen = append ? state.seriesLoadGen : ++state.seriesLoadGen;
 
     if (!append && !upToCurrentPage) {
@@ -1509,7 +1591,7 @@ function renderPagination() {
         return;
     }
 
-    if (Prefs.browse.infiniteScroll) {
+    if (isInfiniteScroll()) {
         if (state.page + 1 >= state.totalPages) {
             el.innerHTML = "";
             return;
@@ -1578,6 +1660,7 @@ function applyQuickSearchFlag(flagStr) {
     state.page = 0;
     state.listScrollY = 0;
     document.getElementById("search-input").value = flagStr;
+    syncSearchClearButton();
     if (state.view !== "series") {
         state.view = "series";
         Prefs.set("browse", { view: "series" });
@@ -1865,19 +1948,31 @@ function settingRowHtml(section, field, current) {
         </label>`;
 }
 
-function libraryToggleHtml() {
-    if (!Prefs.activeLibraryId) return "";
-    const lib = state.libraries.find(l => String(l.id) === Prefs.activeLibraryId);
-    const name = lib ? lib.name : "this library";
+// Library the settings modal is about: the open book's, the open series', or the selected tab's ("" = All Libraries)
+function settingsLibraryId() {
+    if (state.reader.book) return String(state.reader.book.libraryId || "");
+    if (state.activeSeries) return String(state.activeSeries.libraryId || "");
+    return state.selectedLibraryId || "";
+}
+
+function libraryName(libId) {
+    return state.libraries.find(l => String(l.id) === String(libId))?.name || "this library";
+}
+
+function libraryToggleHtml(name) {
     return `
         <label class="setting-row" for="set-library-reader">
-            <span>Separate reader settings for <strong>${escapeHtml(name)}</strong></span>
+            <span>Separate reader settings for <strong>${escapeHtml(name)}</strong>
+                <small class="muted">${Prefs.hasLibraryReader ? "Only used in this library" : "Off: shared with libraries that have no settings of their own"}</small></span>
             <input type="checkbox" class="switch" id="set-library-reader" ${Prefs.hasLibraryReader ? "checked" : ""}>
         </label>`;
 }
 
+// Settings follow what is on screen: inside a library (or one of its series/books) the reader and
+// browsing options of that library; in "All Libraries" only the global interface options.
 function renderSettingsModal() {
-    const r = Prefs.reader;
+    const libId = settingsLibraryId();
+    Prefs.setActiveLibrary(libId);
     const syncText = {
         synced: "Settings are saved to your Komga account and shared by all your devices.",
         pending: "Settings are saved on this device and will sync with your Komga account.",
@@ -1885,20 +1980,33 @@ function renderSettingsModal() {
         "local-only": "Your Komga version cannot store settings: they are saved on this device only."
     }[Prefs.syncState];
 
-    document.getElementById("settings-body").innerHTML = `
+    const name = libId ? libraryName(libId) : "All Libraries";
+    document.getElementById("settings-title").innerHTML = `Settings <span class="muted">· ${escapeHtml(name)}</span>`;
+
+    let sections;
+    if (libId) {
+        const r = Prefs.reader;
+        sections = `
         <section class="settings-section">
             <h3>Reader <span class="muted">· ${escapeHtml(DEVICE_LABEL)}</span></h3>
-            ${libraryToggleHtml()}
+            ${libraryToggleHtml(name)}
             ${READER_SETTING_FIELDS.filter(f => !f.when || f.when(r)).map(f => settingRowHtml("reader", f, r[f.key])).join("")}
         </section>
         <section class="settings-section">
             <h3>Browsing</h3>
-            ${settingRowHtml("browse", { key: "infiniteScroll", label: "Infinite scroll (instead of pages)", type: "bool" }, Prefs.browse.infiniteScroll)}
+            ${settingRowHtml("libraryBrowse", { key: "infiniteScroll", label: "Infinite scroll (instead of pages)", type: "bool" }, Prefs.browseFor(libId).infiniteScroll)}
         </section>
+        <p class="muted settings-sync">Interface options apply to every library: open Settings from “All Libraries” to change them.</p>`;
+    } else {
+        sections = `
         <section class="settings-section">
             <h3>Interface <span class="muted">· ${escapeHtml(DEVICE_LABEL)}</span></h3>
             ${settingRowHtml("ui", { key: "scale", label: "Interface size", options: { compact: "Compact", normal: "Normal", large: "Large" } }, Prefs.ui.scale)}
         </section>
+        <p class="muted settings-sync">Reader and browsing options are set per library: open Settings from a library tab to change them.</p>`;
+    }
+    document.getElementById("settings-body").innerHTML = `
+        ${sections}
         <p class="muted settings-sync">${escapeHtml(syncText)}</p>
     `;
 }
@@ -1998,6 +2106,7 @@ function applyBrowsePrefsToState() {
     state.collectionId = b.view === "collections" ? b.collectionId : "";
     state.collectionName = b.collectionName;
     document.getElementById("search-input").value = state.searchQuery;
+    syncSearchClearButton();
     syncViewUI();
 }
 
@@ -2068,12 +2177,16 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     window.addEventListener("popstate", () => routeFromUrl());
 
-    let lastInfinite = Prefs.browse.infiniteScroll;
+    // Reload the list when infinite scroll is switched for the library being shown
+    // (switching library reloads the list by itself)
+    let lastInfinite = { libraryId: state.selectedLibraryId, value: isInfiniteScroll() };
     Prefs.onChange((prefs, source) => {
         if (source === "sync") return;
         applyUiScale();
-        if (Prefs.browse.infiniteScroll !== lastInfinite) {
-            lastInfinite = Prefs.browse.infiniteScroll;
+        const now = { libraryId: state.selectedLibraryId, value: isInfiniteScroll() };
+        const changed = now.libraryId === lastInfinite.libraryId && now.value !== lastInfinite.value;
+        lastInfinite = now;
+        if (changed) {
             state.page = 0;
             if (!state.activeSeries) reloadCurrentView();
         }
@@ -2089,6 +2202,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         Prefs.set("browse", { view: "series" });
         setCollection(null);
         document.getElementById("search-input").value = "";
+        syncSearchClearButton();
         closeAutocomplete();
         syncViewUI();
         showSeriesView({ syncUrl: true });
@@ -2154,6 +2268,27 @@ document.addEventListener("DOMContentLoaded", async () => {
             closeAutocomplete();
         }
     });
+
+    // Clear button inside the search field (works the same in every browser)
+    searchInput.addEventListener("input", syncSearchClearButton);
+    syncSearchClearButton();
+    document.getElementById("search-clear-btn").onclick = () => {
+        searchInput.value = "";
+        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+        searchInput.focus();
+    };
+
+    // Library tasks menu
+    document.getElementById("ops-btn").onclick = (e) => {
+        e.stopPropagation();
+        setOpsMenuOpen(!isOpsMenuOpen());
+    };
+    document.getElementById("ops-menu").onclick = (e) => {
+        e.stopPropagation();
+        const item = e.target.closest(".ops-item");
+        if (item && !item.disabled) runLibraryTask(item.dataset.task);
+    };
+    document.addEventListener("click", () => { if (isOpsMenuOpen()) setOpsMenuOpen(false); });
 
     // Help, Settings & Cache Controls
     document.getElementById("search-help-btn").onclick = openHelpModal;
@@ -2253,7 +2388,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     // Escape closes the top-most dialog
     document.addEventListener("keydown", (e) => {
         if (e.key !== "Escape") return;
-        if (!document.getElementById("settings-modal").classList.contains("hidden")) {
+        if (isOpsMenuOpen()) {
+            e.stopImmediatePropagation();
+            setOpsMenuOpen(false);
+            document.getElementById("ops-btn").focus();
+        } else if (!document.getElementById("settings-modal").classList.contains("hidden")) {
             e.stopImmediatePropagation();
             closeSettingsModal();
         } else if (!document.getElementById("help-modal").classList.contains("hidden")) {

@@ -56,6 +56,7 @@ for i in range(150):
             "readProgress": None,
         })
 
+TASKS = []
 BOOKS_BY_ID = {b["id"]: b for b in BOOKS}
 SERIES_BY_ID = {s["id"]: s for s in SERIES}
 COLLECTIONS = [
@@ -176,6 +177,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if method == "GET" and p == "/api/v1/libraries":
             return self.send(200, LIBRARIES)
+        if method == "POST" and (r := m(r"/api/v1/libraries/(\w+)/(scan|analyze|metadata/refresh|empty-trash)")):
+            if not any(l["id"] == r[1] for l in LIBRARIES):
+                return self.send(404, {})
+            TASKS.append({"library": r[1], "task": r[2], "deep": qs.get("deep", ["false"])[0] == "true"})
+            return self.send(202)
+        if method == "GET" and p == "/api/__mock/tasks":  # dev-only: library tasks received so far
+            return self.send(200, TASKS)
         if method == "POST" and p == "/api/v1/series/list":
             b = self.body()
             items = [s for s in SERIES if match(b.get("condition"), s, "series")]

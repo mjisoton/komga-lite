@@ -98,10 +98,46 @@ async function waitFor(fn, ms = 4000) {
         await waitFor(() => cards() === 40);
         check("new device picks up synced sort", doc.querySelector("#sort-select").value === "created,desc");
 
-        // --- Settings modal ---
+        // --- Search clear button ---
+        const searchEl = $("#search-input");
+        check("clear button hidden when search is empty", $("#search-clear-btn").classList.contains("hidden"));
+        searchEl.value = "Shadow";
+        searchEl.dispatchEvent(new Event("input", { bubbles: true }));
+        check("clear button shown while typing", !$("#search-clear-btn").classList.contains("hidden"));
+        check("search filters the list", await waitFor(() => cards() > 0 && cards() < 40));
+        click("#search-clear-btn");
+        check("clear button empties the search", searchEl.value === "" && $("#search-clear-btn").classList.contains("hidden"));
+        check("clearing restores the full list", await waitFor(() => cards() === 40));
+
+        // --- Settings modal: All Libraries = interface only ---
         doc.getElementById("settings-btn").click();
         check("settings modal opens", !doc.getElementById("settings-modal").classList.contains("hidden"));
-        check("settings show reader options", doc.querySelectorAll("#settings-body .setting-row").length >= 10);
+        check("All Libraries: only interface options", Boolean(doc.getElementById("set-ui-scale"))
+            && !doc.getElementById("set-reader-mode") && !doc.getElementById("set-libraryBrowse-infiniteScroll"));
+        doc.getElementById("settings-done").click();
+
+        // --- Settings modal: a library = its reader & browsing options ---
+        doc.querySelectorAll("#library-tabs .tab")[1].click(); // Comics
+        await waitFor(() => cards() > 0);
+        doc.getElementById("settings-btn").click();
+        check("library settings title names the library", doc.getElementById("settings-title").textContent.includes("Comics"));
+        check("library: reader & browsing, no interface", doc.querySelectorAll("#settings-body .setting-row").length >= 10
+            && Boolean(doc.getElementById("set-libraryBrowse-infiniteScroll")) && !doc.getElementById("set-ui-scale"));
+        const inf = doc.getElementById("set-libraryBrowse-infiniteScroll");
+        inf.checked = true;
+        inf.dispatchEvent(new Event("change", { bubbles: true }));
+        check("infinite scroll saved for Comics only", w.eval('Prefs.browseFor("LIBCOMICS").infiniteScroll') === true
+            && w.eval('Prefs.browseFor("LIBMANGA").infiniteScroll') === false && w.eval('Prefs.browseFor("").infiniteScroll') === false);
+        check("Comics list switches to infinite scroll", await waitFor(() => !$("#next-page")));
+        doc.getElementById("settings-done").click();
+        doc.querySelectorAll("#library-tabs .tab")[2].click(); // Manga
+        check("Manga keeps pages", await waitFor(() => Boolean($("#next-page")) || cards() <= 40));
+        doc.querySelectorAll("#library-tabs .tab")[1].click();
+        await waitFor(() => cards() > 0);
+        doc.getElementById("settings-btn").click();
+        const inf2 = doc.getElementById("set-libraryBrowse-infiniteScroll");
+        inf2.checked = false;
+        inf2.dispatchEvent(new Event("change", { bubbles: true }));
         const modeSel = doc.getElementById("set-reader-mode");
         modeSel.value = "vertical";
         modeSel.dispatchEvent(new Event("change", { bubbles: true }));
@@ -146,6 +182,44 @@ async function waitFor(fn, ms = 4000) {
         doc.getElementById("reader-close").click();
         check("close button closes the reader", await waitFor(() => doc.getElementById("reader").classList.contains("hidden")));
         check("no book left in the URL", !w.location.search.includes("book="));
+
+        // Settings opened from a series follow that series' library
+        w.eval('Prefs.setActiveLibrary("")');
+        doc.getElementById("settings-btn").click();
+        check("settings from a series use its library", w.eval("Prefs.activeLibraryId") === w.eval("state.activeSeries.libraryId")
+            && Boolean(doc.getElementById("set-reader-mode")));
+        doc.getElementById("settings-done").click();
+
+        // --- Library tasks menu ---
+        w.history.back();
+        await waitFor(() => !$("#view-series").classList.contains("hidden"));
+        doc.querySelectorAll("#library-tabs .tab")[2].click(); // Manga
+        await sleep(300);
+        click("#ops-btn");
+        check("tasks menu opens", !$("#ops-menu").classList.contains("hidden") && doc.querySelectorAll("#ops-menu .ops-item").length === 5);
+        check("tasks menu names the library", $("#ops-menu .ops-menu-title").textContent === "Manga");
+        click('#ops-menu [data-task="deep-scan"]');
+        check("menu closes after picking a task", $("#ops-menu").classList.contains("hidden"));
+        await sleep(300);
+        let tasks = await (await fetch("/api/__mock/tasks")).json();
+        check("deep scan sent for Manga", tasks.length === 1 && tasks[0].library === "LIBMANGA" && tasks[0].task === "scan" && tasks[0].deep);
+        click("#ops-btn");
+        click('#ops-menu [data-task="empty-trash"]');
+        check("empty trash asks for confirmation", !$("#ops-menu").classList.contains("hidden") && $('#ops-menu [data-task="empty-trash"]').classList.contains("confirming"));
+        click('#ops-menu [data-task="empty-trash"]');
+        await sleep(300);
+        tasks = await (await fetch("/api/__mock/tasks")).json();
+        check("empty trash sent after confirming", tasks.length === 2 && tasks[1].task === "empty-trash");
+        doc.querySelectorAll("#library-tabs .tab")[0].click(); // All Libraries
+        await sleep(300);
+        click("#ops-btn");
+        click('#ops-menu [data-task="analyze"]');
+        await sleep(400);
+        tasks = await (await fetch("/api/__mock/tasks")).json();
+        check("All Libraries: task sent to every library", tasks.filter(t => t.task === "analyze").length === 3);
+        click("#ops-btn");
+        doc.body.click();
+        check("clicking outside closes the menu", $("#ops-menu").classList.contains("hidden"));
 
         // Per-library reader settings
         w.eval('Prefs.setActiveLibrary("LIBMANGA"); Prefs.setLibraryReader(true); Prefs.set("reader", { direction: "rtl" })');

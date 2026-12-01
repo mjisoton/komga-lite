@@ -29,11 +29,11 @@ map "$request_method:$uri" $komga_api_allowed {
     # Per-user client settings (used to sync Komga Lite preferences between devices)
     "~^GET:/api/v1/client-settings/user/list$"                         1;
     "~^(PATCH|DELETE):/api/v1/client-settings/user$"                   1;
-}
 
-# Thumbnails are cached on disk for 30 days, so Komga is only asked once per image.
-# Mount a volume on /var/cache/nginx/thumbs to keep them across container rebuilds.
-proxy_cache_path /var/cache/nginx/thumbs levels=1:2 keys_zone=thumbs:10m max_size=2g inactive=30d use_temp_path=off;
+    # Library tasks (scan, deep scan, analyze, refresh metadata, empty trash).
+    # Komga queues them and answers right away; it only accepts them from admin users.
+    "~^POST:/api/v1/libraries/[A-Za-z0-9]+/(scan|analyze|metadata/refresh|empty-trash)$" 1;
+}
 
 server {
     listen 80;
@@ -73,17 +73,14 @@ server {
         try_files $uri =404;
     }
 
-    # Thumbnails rarely change - let the browser cache them for 30 days
+    # Thumbnails rarely change: the browser keeps them for 60 days. Komga's ETag/Last-Modified
+    # are passed through, so once a copy expires the browser revalidates it (usually a 304).
     location ~ ^/api/v1/(?:series|books|collections)/[A-Za-z0-9]+/thumbnail$ {
         include /etc/nginx/conf.d/komga-proxy.inc;
         proxy_hide_header Cache-Control;
         proxy_hide_header Expires;
         proxy_hide_header Pragma;
-        proxy_cache thumbs;
-        proxy_cache_key $uri;
-        proxy_cache_valid 200 30d;
-        proxy_ignore_headers Cache-Control Expires Set-Cookie;
-        add_header Cache-Control "public, max-age=2592000, immutable" always;
+        add_header Cache-Control "private, max-age=5184000" always;
     }
 
     location /api/ {

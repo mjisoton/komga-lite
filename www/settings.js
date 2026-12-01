@@ -3,6 +3,7 @@
 // synced in the background to the Komga user that owns the API key (Komga "client settings"),
 // so all devices share them. Reader settings and interface size are kept separately for
 // touch devices (phones/tablets) and desktops; everything else is shared.
+// Reader settings can have a per-library copy; browsing options (infinite scroll) are per library.
 
 const PREFS_LOCAL_KEY = "komga_lite_prefs_v1";
 const PREFS_SERVER_KEY = "komgalite.prefs";
@@ -70,7 +71,10 @@ function defaultPrefs() {
             desktop: defaultsFor(UI_OPTIONS, "desktop")
         },
         // Optional per-library copies of the reader settings: { [libraryId]: { touch: {...}, desktop: {...} } }
-        libraryReader: {}
+        libraryReader: {},
+        // Per-library browsing options: { [libraryId]: { infiniteScroll } }.
+        // Libraries without their own choice (and "All Libraries") use browse.infiniteScroll.
+        libraryBrowse: {}
     };
 }
 
@@ -116,6 +120,14 @@ function sanitizePrefs(raw) {
             if (Object.keys(entry).length) prefs.libraryReader[libId.slice(0, 100)] = entry;
         }
     }
+    const lb = raw.libraryBrowse;
+    if (lb && typeof lb === "object") {
+        for (const [libId, opts] of Object.entries(lb).slice(0, 100)) {
+            if (typeof opts?.infiniteScroll === "boolean") {
+                prefs.libraryBrowse[libId.slice(0, 100)] = { infiniteScroll: opts.infiniteScroll };
+            }
+        }
+    }
     return prefs;
 }
 
@@ -150,7 +162,7 @@ function importLegacyPrefs(prefs) {
 const Prefs = (() => {
     let prefs = defaultPrefs();
     let syncTimer = null;
-    let activeLibraryId = "";   // library of the open book, used for per-library reader settings
+    let activeLibraryId = "";   // library of the open book (or the one shown in Settings), for per-library settings
     let syncState = "pending";  // "pending" | "synced" | "local-only" | "offline"
     const listeners = new Set();
 
@@ -210,6 +222,11 @@ const Prefs = (() => {
         get browse() { return prefs.browse; },
         get reader() { return prefs.libraryReader[activeLibraryId]?.[DEVICE_CLASS] || prefs.reader[DEVICE_CLASS]; },
         get activeLibraryId() { return activeLibraryId; },
+        // Browsing options of a library ("" = All Libraries)
+        browseFor(libraryId) {
+            const own = libraryId ? prefs.libraryBrowse[String(libraryId)] : null;
+            return { infiniteScroll: own?.infiniteScroll ?? prefs.browse.infiniteScroll };
+        },
         get hasLibraryReader() { return Boolean(prefs.libraryReader[activeLibraryId]?.[DEVICE_CLASS]); },
         setActiveLibrary(id) { activeLibraryId = id ? String(id) : ""; },
 
@@ -229,9 +246,17 @@ const Prefs = (() => {
         get ui() { return prefs.ui[DEVICE_CLASS]; },
         get syncState() { return syncState; },
 
-        // Update one section, e.g. Prefs.set("browse", { sort: "..." }) or Prefs.set("reader", { fit: "width" })
+        // Update one section, e.g. Prefs.set("browse", { sort: "..." }) or Prefs.set("reader", { fit: "width" }).
+        // "libraryBrowse" changes the browsing options of the active library.
         set(section, changes) {
+            if (section === "libraryBrowse") {
+                if (!activeLibraryId) return;
+                const current = this.browseFor(activeLibraryId);
+                if (Object.entries(changes).every(([k, v]) => current[k] === v)) return;
+                prefs.libraryBrowse[activeLibraryId] ||= current;
+            }
             const target = section === "browse" ? prefs.browse
+                : section === "libraryBrowse" ? prefs.libraryBrowse[activeLibraryId]
                 : section === "reader" ? (prefs.libraryReader[activeLibraryId]?.[DEVICE_CLASS] || prefs.reader[DEVICE_CLASS])
                 : prefs[section]?.[DEVICE_CLASS];
             if (!target) return;
