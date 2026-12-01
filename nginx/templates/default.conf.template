@@ -37,6 +37,14 @@ map "$request_method:$uri" $komga_api_allowed {
     "~^POST:/api/v1/libraries/[A-Za-z0-9]+/(scan|analyze|metadata/refresh|empty-trash)$" ${KOMGA_TASKS_ALLOWED};
 }
 
+# Thumbnails: successful answers are kept by the browser for 60 days; errors (Komga down, 404...)
+# are never stored, so a failed thumbnail is retried next time instead of staying broken.
+map $status $thumbnail_cache_control {
+    ~^2     "private, max-age=5184000";
+    304     "private, max-age=5184000";
+    default "no-store";
+}
+
 server {
     listen 80;
     listen [::]:80;
@@ -89,7 +97,7 @@ server {
         proxy_hide_header Cache-Control;
         proxy_hide_header Expires;
         proxy_hide_header Pragma;
-        add_header Cache-Control "private, max-age=5184000" always;
+        add_header Cache-Control $thumbnail_cache_control always;
     }
 
     location /api/ {
