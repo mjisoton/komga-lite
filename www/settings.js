@@ -21,6 +21,7 @@ const SORT_OPTIONS = [
 // Every reader option: allowed values (first = label shown in settings) and per-device defaults.
 const READER_OPTIONS = {
     mode:          { values: ["paged", "vertical"], touch: "paged", desktop: "paged" },
+    spread:        { values: ["off", "landscape", "always"], touch: "off", desktop: "off" },
     fit:           { values: ["height", "width", "screen", "original"], touch: "screen", desktop: "height" },
     direction:     { values: ["ltr", "rtl"], touch: "ltr", desktop: "ltr" },
     verticalWidth: { values: [0, 600, 800, 1000, 1200], touch: 0, desktop: 800 },
@@ -36,6 +37,9 @@ const READER_OPTIONS = {
     background:    { values: ["black", "gray", "white"], touch: "black", desktop: "black" },
     endOfBook:     { values: ["series", "next"], touch: "series", desktop: "series" }
 };
+
+// Browsing options that can be chosen per library (booleans)
+const LIBRARY_BROWSE_KEYS = ["infiniteScroll", "continueReading"];
 
 const UI_OPTIONS = {
     scale: { values: ["compact", "normal", "large"], touch: "normal", desktop: "normal" }
@@ -60,7 +64,8 @@ function defaultPrefs() {
             search: "",
             sort: SORT_OPTIONS[0],
             size: 40,
-            infiniteScroll: false
+            infiniteScroll: false,   // default for libraries without their own choice (and All Libraries)
+            continueReading: true
         },
         reader: {
             touch: defaultsFor(READER_OPTIONS, "touch"),
@@ -72,8 +77,8 @@ function defaultPrefs() {
         },
         // Optional per-library copies of the reader settings: { [libraryId]: { touch: {...}, desktop: {...} } }
         libraryReader: {},
-        // Per-library browsing options: { [libraryId]: { infiniteScroll } }.
-        // Libraries without their own choice (and "All Libraries") use browse.infiniteScroll.
+        // Per-library browsing options: { [libraryId]: { infiniteScroll, continueReading } }.
+        // Libraries without their own choice (and "All Libraries") use the values in browse.
         libraryBrowse: {}
     };
 }
@@ -96,6 +101,7 @@ function sanitizePrefs(raw) {
     prefs.browse.sort = SORT_OPTIONS.includes(b.sort) ? b.sort : SORT_OPTIONS[0];
     prefs.browse.size = PAGE_SIZES.includes(Number(b.size)) ? Number(b.size) : 40;
     prefs.browse.infiniteScroll = b.infiniteScroll === true;
+    prefs.browse.continueReading = b.continueReading !== false;
 
     for (const deviceClass of ["touch", "desktop"]) {
         for (const [section, options] of [["reader", READER_OPTIONS], ["ui", UI_OPTIONS]]) {
@@ -123,9 +129,11 @@ function sanitizePrefs(raw) {
     const lb = raw.libraryBrowse;
     if (lb && typeof lb === "object") {
         for (const [libId, opts] of Object.entries(lb).slice(0, 100)) {
-            if (typeof opts?.infiniteScroll === "boolean") {
-                prefs.libraryBrowse[libId.slice(0, 100)] = { infiniteScroll: opts.infiniteScroll };
+            const entry = {};
+            for (const key of LIBRARY_BROWSE_KEYS) {
+                if (typeof opts?.[key] === "boolean") entry[key] = opts[key];
             }
+            if (Object.keys(entry).length) prefs.libraryBrowse[libId.slice(0, 100)] = entry;
         }
     }
     return prefs;
@@ -225,7 +233,9 @@ const Prefs = (() => {
         // Browsing options of a library ("" = All Libraries)
         browseFor(libraryId) {
             const own = libraryId ? prefs.libraryBrowse[String(libraryId)] : null;
-            return { infiniteScroll: own?.infiniteScroll ?? prefs.browse.infiniteScroll };
+            const out = {};
+            for (const key of LIBRARY_BROWSE_KEYS) out[key] = own?.[key] ?? prefs.browse[key];
+            return out;
         },
         get hasLibraryReader() { return Boolean(prefs.libraryReader[activeLibraryId]?.[DEVICE_CLASS]); },
         setActiveLibrary(id) { activeLibraryId = id ? String(id) : ""; },
@@ -253,7 +263,7 @@ const Prefs = (() => {
                 if (!activeLibraryId) return;
                 const current = this.browseFor(activeLibraryId);
                 if (Object.entries(changes).every(([k, v]) => current[k] === v)) return;
-                prefs.libraryBrowse[activeLibraryId] ||= current;
+                prefs.libraryBrowse[activeLibraryId] ||= {};
             }
             const target = section === "browse" ? prefs.browse
                 : section === "libraryBrowse" ? prefs.libraryBrowse[activeLibraryId]

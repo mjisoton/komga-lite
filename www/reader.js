@@ -36,8 +36,9 @@ function applyReaderSettings({ rerender = true } = {}) {
     fitBtn.textContent = FIT_MODE_LABELS[s.fit];
     fitBtn.classList.toggle("hidden", vertical);
 
-    // Right-to-left: slider and bottom buttons follow the reading direction
+    // Right-to-left: slider, bottom buttons and two-page spreads follow the reading direction
     const rtl = !vertical && s.direction === "rtl";
+    stage.classList.toggle("rtl", rtl);
     readerEl("page-slider").style.direction = rtl ? "rtl" : "ltr";
     readerEl("page-prev").textContent = rtl ? "← Next" : "← Prev";
     readerEl("page-next").textContent = rtl ? "Prev →" : "Next →";
@@ -50,7 +51,9 @@ function applyReaderSettings({ rerender = true } = {}) {
         teardownVertical();
         renderReaderPage();
     } else if (!vertical) {
-        resetStageScroll();
+        // Spreads switched on/off: show the new layout, otherwise just re-align the page
+        if (spreadLayoutNow() !== state.reader.spreadLayout) renderPagedPage();
+        else resetStageScroll();
     } else {
         setupVerticalLazyLoading();
     }
@@ -75,6 +78,10 @@ function openReader(book, { incognito = false, pushHistory = true } = {}) {
     teardownVertical();
     Object.assign(state.reader, {
         book,
+        pageSizes: null,
+        pageSizesLoading: false,
+        spreads: null,
+        spreadLayout: false,
         totalPages: total,
         page: Math.min(Math.max(1, savedPage), total),
         incognito,
@@ -259,10 +266,11 @@ function renderReaderPage() {
     }
 }
 
-function updatePageIndicator() {
+function updatePageIndicator(lastShown = state.reader.page) {
     const { page, totalPages } = state.reader;
     readerEl("page-slider").value = page;
-    readerEl("page-indicator").textContent = `${page} / ${totalPages}`;
+    const shown = lastShown > page ? `${page}–${lastShown}` : `${page}`;
+    readerEl("page-indicator").textContent = `${shown} / ${totalPages}`;
     updateDocumentTitle();
 }
 
@@ -273,21 +281,100 @@ function resetStageScroll() {
     stage.scrollLeft = Prefs.reader.direction === "rtl" ? stage.scrollWidth : 0;
 }
 
+// ---------- Two-page spreads ----------
+// Page 1 (the cover) and wide pages are shown alone; other pages are paired in order.
+
+function spreadsActive() {
+    const s = Prefs.reader;
+    if (s.mode !== "paged" || s.spread === "off") return false;
+    return s.spread === "always" || window.innerWidth > window.innerHeight;
+}
+
+// True when pages are being paired right now (spreads wanted and page sizes known)
+function spreadLayoutNow() {
+    return spreadsActive() && Boolean(state.reader.spreads);
+}
+
+// Page sizes tell which pages are already double-width. Until they arrive, pages are shown alone.
+async function loadPageSizes(book) {
+    if (state.reader.pageSizes || state.reader.pageSizesLoading) return;
+    state.reader.pageSizesLoading = true;
+    try {
+        const pages = await api(`/books/${book.id}/pages`);
+        if (state.reader.book?.id !== book.id) return;
+        state.reader.pageSizes = new Map((Array.isArray(pages) ? pages : []).map(p => [p.number, p]));
+        state.reader.spreads = buildSpreads();
+        if (spreadsActive() && Prefs.reader.mode === "paged") renderPagedPage();
+    } catch {
+        // Single pages keep working
+    } finally {
+        if (state.reader.book?.id === book.id) state.reader.pageSizesLoading = false;
+    }
+}
+
+function buildSpreads() {
+    const { totalPages, pageSizes } = state.reader;
+    const wide = (n) => {
+        const p = pageSizes.get(n);
+        return Boolean(p && p.width > p.height);
+    };
+    const spreads = [];
+    let n = 1;
+    while (n <= totalPages) {
+        if (n === 1 || n === totalPages || wide(n) || wide(n + 1)) {
+            spreads.push([n]);
+            n += 1;
+        } else {
+            spreads.push([n, n + 1]);
+            n += 2;
+        }
+    }
+    return spreads;
+}
+
+// The page(s) shown together with `page`
+function pagesShownWith(page) {
+    if (!spreadsActive()) return [page];
+    if (!state.reader.spreads) {
+        loadPageSizes(state.reader.book);
+        return [page];
+    }
+    return state.reader.spreads.find(sp => sp.includes(page)) || [page];
+}
+
 function renderPagedPage() {
-    const { book, page, totalPages } = state.reader;
+    const { book, totalPages } = state.reader;
+    const pages = pagesShownWith(state.reader.page);
+    const page = pages[0];
+    const last = pages[pages.length - 1];
+    state.reader.page = page;
+    state.reader.spreadLayout = spreadLayoutNow();
+
     const img = readerEl("reader-img");
     img.classList.remove("hidden");
     img.dataset.fallbackApplied = "0";
     img.src = pageUrl(book.id, page);
     // Wider pages need the real size before scrolling to the right edge (right-to-left)
     img.onload = () => { if (Prefs.reader.direction === "rtl") resetStageScroll(); };
+
+    const img2 = readerEl("reader-img2");
+    img2.classList.toggle("hidden", pages.length < 2);
+    if (pages.length === 2) {
+        img2.dataset.fallbackApplied = "0";
+        img2.src = pageUrl(book.id, last);
+    } else {
+        img2.removeAttribute("src");
+    }
+    readerEl("reader-stage").classList.toggle("spread", pages.length === 2);
+
     resetStageScroll();
-    updatePageIndicator();
-    saveProgress(page);
+    updatePageIndicator(last);
+    // The last page shown counts as read, so the final spread completes the book
+    saveProgress(last);
 
     const ahead = Prefs.reader.preload;
-    for (let p = page - 1; p <= Math.min(totalPages, page + ahead); p++) {
-        if (p < 1 || p === page || state.reader.preloadCache.has(p)) continue;
+    for (let p = page - 1; p <= Math.min(totalPages, last + ahead); p++) {
+        if (p < 1 || pages.includes(p) || state.reader.preloadCache.has(p)) continue;
         const pre = new Image();
         pre.src = pageUrl(book.id, p);
         state.reader.preloadCache.add(p);
@@ -315,7 +402,9 @@ function turnPage(delta) {
         scrollVerticalByScreen(delta);
         return;
     }
-    const next = state.reader.page + delta;
+    // Step over the whole spread on screen (renderPagedPage aligns to the spread of the new page)
+    const shown = pagesShownWith(state.reader.page);
+    const next = delta > 0 ? shown[shown.length - 1] + 1 : shown[0] - 1;
     if (next >= 1 && next <= state.reader.totalPages) {
         state.reader.page = next;
         renderPagedPage();
@@ -339,6 +428,10 @@ async function buildVerticalStrip() {
     const stage = readerEl("reader-stage");
     readerEl("reader-img").classList.add("hidden");
     readerEl("reader-img").removeAttribute("src");
+    readerEl("reader-img2").classList.add("hidden");
+    readerEl("reader-img2").removeAttribute("src");
+    stage.classList.remove("spread");
+    state.reader.spreadLayout = false;
 
     const strip = document.createElement("div");
     strip.className = "reader-strip";
@@ -644,6 +737,18 @@ function handleReaderKey(e) {
 function initReader() {
     const stage = readerEl("reader-stage");
     attachImagePlaceholder(readerEl("reader-img"));
+    attachImagePlaceholder(readerEl("reader-img2"));
+
+    // "When wider than tall": rotating the phone or resizing the window switches between one and two pages
+    let resizeRaf = null;
+    window.addEventListener("resize", () => {
+        cancelAnimationFrame(resizeRaf);
+        resizeRaf = requestAnimationFrame(() => {
+            if (state.reader.book && Prefs.reader.mode === "paged" && spreadLayoutNow() !== state.reader.spreadLayout) {
+                renderPagedPage();
+            }
+        });
+    });
 
     readerEl("reader-close").onclick = () => requestCloseReader();
     readerEl("page-prev").onclick = () => turnPageTowards("left");

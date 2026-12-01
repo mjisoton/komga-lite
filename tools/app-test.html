@@ -221,6 +221,77 @@ async function waitFor(fn, ms = 4000) {
         doc.body.click();
         check("clicking outside closes the menu", $("#ops-menu").classList.contains("hidden"));
 
+        // --- Continue reading row ---
+        const rowVisible = () => !$("#continue-row").classList.contains("hidden");
+        const rowHas = (id) => Boolean($(`#continue-row [data-book="${id}"]`));
+        check("Tasks button shown when the server allows tasks", !$(".ops-wrap").classList.contains("hidden"));
+        check("continue reading shows the book in progress", await waitFor(() => rowVisible() && rowHas("B0003N02")));
+        await fetch("/api/v1/books/B0006N01/read-progress", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page: 24, completed: true }) });
+        doc.querySelectorAll("#library-tabs .tab")[1].click(); // Comics
+        check("continue reading adds the next book of a started series", await waitFor(() => rowHas("B0006N02") && rowHas("B0003N02")));
+        searchEl.value = "Shadow";
+        searchEl.dispatchEvent(new Event("input", { bubbles: true }));
+        check("row hidden while searching", await waitFor(() => !rowVisible()));
+        click("#search-clear-btn");
+        check("row back after clearing the search", await waitFor(() => rowVisible()));
+        ev('Prefs.setActiveLibrary("LIBCOMICS"); Prefs.set("libraryBrowse", { continueReading: false })');
+        check("row hidden when turned off for the library", await waitFor(() => !rowVisible()));
+        doc.querySelectorAll("#library-tabs .tab")[0].click(); // All Libraries keeps it
+        check("other views keep the row", await waitFor(() => rowVisible() && rowHas("B0003N02")));
+        doc.querySelectorAll("#library-tabs .tab")[1].click();
+        ev('Prefs.setActiveLibrary("LIBCOMICS"); Prefs.set("libraryBrowse", { continueReading: true })');
+        check("row back when turned on", await waitFor(() => rowVisible()));
+        doc.querySelectorAll("#library-tabs .tab")[2].click(); // Manga: nothing read there
+        check("row hidden when there is nothing to continue", await waitFor(() => !rowVisible()));
+        doc.querySelectorAll("#library-tabs .tab")[1].click();
+        await waitFor(() => rowHas("B0006N02"));
+        $('#continue-row [data-book="B0006N02"]').click();
+        check("clicking a card opens the book", await waitFor(() => w.eval("state.reader.book?.id") === "B0006N02"));
+        doc.getElementById("reader-close").click();
+        check("closing returns to the list with the row", await waitFor(() => doc.getElementById("reader").classList.contains("hidden") && rowVisible()));
+
+        // --- Two-page spreads (frame is landscape) ---
+        ev('Prefs.setActiveLibrary("LIBCOMICS"); Prefs.set("reader", { mode: "paged", spread: "always", direction: "ltr", fit: "screen", endOfBook: "series" })');
+        w.history.pushState({}, "", "/?book=B0012N01");
+        w.dispatchEvent(new PopStateEvent("popstate"));
+        const ind = () => doc.getElementById("page-indicator").textContent;
+        const img2 = () => doc.getElementById("reader-img2");
+        check("spreads: cover shown alone", await waitFor(() => w.eval("state.reader.book?.id") === "B0012N01" && ind() === "1 / 24" && img2().classList.contains("hidden")));
+        await waitFor(() => w.eval("Boolean(state.reader.spreads)"));
+        ev("turnPage(1)");
+        check("spreads: pages 2–3 side by side", await waitFor(() => ind() === "2–3 / 24" && !img2().classList.contains("hidden") && img2().src.endsWith("/pages/3")));
+        ev("turnPage(1)");
+        check("spreads: next turn shows 4–5", ind() === "4–5 / 24");
+        ev("turnPage(1)");
+        check("spreads: wide page 6 shown alone", ind() === "6 / 24" && img2().classList.contains("hidden"));
+        ev("turnPage(-1)");
+        check("spreads: going back shows 4–5", ind() === "4–5 / 24");
+        const slider = doc.getElementById("page-slider");
+        slider.value = 3;
+        slider.dispatchEvent(new Event("input"));
+        check("spreads: slider to page 3 shows 2–3", ind() === "2–3 / 24" && w.eval("state.reader.page") === 2);
+        const order = () => img2().getBoundingClientRect().left > doc.getElementById("reader-img").getBoundingClientRect().left;
+        await sleep(300);
+        check("spreads: left to right puts page 2 on the left", order());
+        ev('Prefs.set("reader", { direction: "rtl" })');
+        await sleep(200);
+        check("spreads: right to left puts page 2 on the right", !order());
+        ev('Prefs.set("reader", { direction: "ltr" })');
+        ev("state.reader.page = 21; renderPagedPage()");
+        await sleep(400);
+        const b12 = await (await fetch("/api/v1/books/B0012N01")).json();
+        check(`spreads: progress saved as the last page shown (${b12.readProgress?.page})`, b12.readProgress?.page === 22);
+        ev('Prefs.set("reader", { spread: "landscape" })');
+        check("spreads: 'landscape' pairs pages on a wide screen", ind() === "21–22 / 24");
+        f.width = 600; f.height = 900;
+        check("spreads: turning the screen portrait shows one page", await waitFor(() => ind() === "21 / 24" && img2().classList.contains("hidden")));
+        f.width = 1200; f.height = 800;
+        check("spreads: back to landscape pairs again", await waitFor(() => ind() === "21–22 / 24"));
+        ev('Prefs.set("reader", { spread: "off" })');
+        check("spreads: off shows one page", await waitFor(() => ind() === "21 / 24"));
+        doc.getElementById("reader-close").click();
+        await waitFor(() => doc.getElementById("reader").classList.contains("hidden"));
+
         // Per-library reader settings
         w.eval('Prefs.setActiveLibrary("LIBMANGA"); Prefs.setLibraryReader(true); Prefs.set("reader", { direction: "rtl" })');
         check("library override applies", w.eval("Prefs.reader.direction") === "rtl");

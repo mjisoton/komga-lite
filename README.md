@@ -2,7 +2,7 @@
 
 A fast, lightweight web interface and comic reader for [Komga](https://komga.org), meant to run next to it as a sidecar container. Dark theme only, built for phones and desktops, installable as a PWA.
 
-**Features:** series and collections browsing per library, powerful search (`tag:"x" -tag:"y" artist:"z" books:>5 pages:<200 status:unread`), read status filters, sorting, optional infinite scroll (per library), library tasks (scan, deep scan, refresh metadata, analyze, empty trash), reader with paged and vertical (webtoon) modes, fit modes, right-to-left, incognito reading, mark read/unread, add to collections. Every reader option is configurable, and all your choices are remembered and synced between devices through your Komga account.
+**Features:** series and collections browsing per library, powerful search (`tag:"x" -tag:"y" artist:"z" books:>5 pages:<200 status:unread`), read status filters, sorting, a “Continue reading” row, optional infinite scroll (per library), library tasks (scan, deep scan, refresh metadata, analyze, empty trash), reader with paged and vertical (webtoon) modes, two-page spreads, fit modes, right-to-left, incognito reading, mark read/unread, add to collections. Every reader option is configurable, and all your choices are remembered and synced between devices through your Komga account.
 
 It is plain HTML/JS served by nginx (about 12 MB of RAM, no build step).
 
@@ -32,10 +32,11 @@ Images are built for amd64, arm64 and armv7. Tags: `latest` (newest release), `1
 |---|---|---|
 | `KOMGA_API_KEY` | required | Komga API key |
 | `KOMGA_URL` | `http://komga:25600` | Address of Komga as seen from the container |
+| `KOMGA_ALLOW_TASKS` | `true` | `false` hides the Tasks menu and blocks library tasks (scan, analyze, empty trash...) |
 
 ## Security
 
-There is no login: **anyone who can open Komga Lite acts as the API key's Komga user.** Keep it on a private network or behind a VPN / authenticating reverse proxy. The proxy only forwards the Komga calls the app needs (everything else returns 403), and the key never reaches the browser. This includes the library tasks in the **Tasks** menu (scan, deep scan, refresh metadata, analyze, empty trash), which Komga only accepts when the API key belongs to an admin. For a safer setup, use a Komga user with access to only the libraries you want shared.
+There is no login: **anyone who can open Komga Lite acts as the API key's Komga user.** Keep it on a private network or behind a VPN / authenticating reverse proxy. The proxy only forwards the Komga calls the app needs (everything else returns 403), and the key never reaches the browser. This includes the library tasks in the **Tasks** menu (scan, deep scan, refresh metadata, analyze, empty trash), which Komga only accepts when the API key belongs to an admin; set `KOMGA_ALLOW_TASKS=false` to block them. For a safer setup, use a Komga user with access to only the libraries you want shared.
 
 ## Development
 

@@ -6,6 +6,7 @@ Usage: python3 tools/mock_komga.py [port]   (default port 8099)
 """
 import json
 import mimetypes
+import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -213,7 +214,21 @@ class Handler(BaseHTTPRequestHandler):
             b = self.body()
             items = [x for x in BOOKS if match(b.get("condition"), x, "book")]
             items = sorted(items, key=lambda x: (x["seriesId"], x["number"]))
+            if qs.get("sort", [""])[0].startswith("readProgress.readDate"):
+                items = sorted(items, key=lambda x: (x["readProgress"] or {}).get("readDate", ""), reverse=True)
             return self.send(200, paginate(items, qs))
+        if method == "GET" and p == "/api/v1/books/ondeck":
+            # First unread book of series that have read books and none in progress
+            libs = set(qs.get("library_id", []))
+            out = []
+            for s in SERIES:
+                if libs and s["libraryId"] not in libs:
+                    continue
+                books = [x for x in BOOKS if x["seriesId"] == s["id"]]
+                statuses = [book_status(x) for x in books]
+                if "READ" in statuses and "IN_PROGRESS" not in statuses and "UNREAD" in statuses:
+                    out.append(books[statuses.index("UNREAD")])
+            return self.send(200, paginate(out, qs))
         if method == "GET" and (r := m(r"/api/v1/books/(\w+)")):
             b = BOOKS_BY_ID.get(r[1])
             return self.send(200, b) if b else self.send(404, {})
@@ -239,7 +254,8 @@ class Handler(BaseHTTPRequestHandler):
                 b["readProgress"] = None
             else:
                 body = self.body()
-                b["readProgress"] = {"page": body.get("page", 1), "completed": bool(body.get("completed"))}
+                b["readProgress"] = {"page": body.get("page", 1), "completed": bool(body.get("completed")),
+                                     "readDate": datetime.now(timezone.utc).isoformat()}
             return self.send(204)
         if method == "GET" and p == "/api/v1/collections":
             items = COLLECTIONS
@@ -279,6 +295,8 @@ class Handler(BaseHTTPRequestHandler):
         return (700, 1050) if n % 2 else (1600, 2400)  # low-res and high-res pages
 
     def static(self, p):
+        if p == "/config.json":  # nginx answers this in production (KOMGA_ALLOW_TASKS)
+            return self.send(200, {"tasks": os.environ.get("MOCK_TASKS", "1") != "0"})
         if p.startswith("/__tools/"):  # dev-only test pages
             path = (TOOLS / p[len("/__tools/"):]).resolve()
             if path.is_file() and TOOLS in path.parents:

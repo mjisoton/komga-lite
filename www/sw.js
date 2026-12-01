@@ -1,11 +1,11 @@
-const CACHE_NAME = "komga-lite-shell-v9";
+const CACHE_NAME = "komga-lite-shell-v10";
 const SHELL_ASSETS = [
     "/",
     "/index.html",
-    "/style.css?v=9",
-    "/settings.js?v=9",
-    "/app.js?v=9",
-    "/reader.js?v=9",
+    "/style.css?v=10",
+    "/settings.js?v=10",
+    "/app.js?v=10",
+    "/reader.js?v=10",
     "/manifest.webmanifest",
     "/placeholder.svg",
     "/icons/icon.svg",
@@ -48,8 +48,8 @@ self.addEventListener("fetch", (event) => {
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
 
-    // Never cache API calls or Komga media endpoints; let the app handle unreachable errors
-    if (url.pathname.startsWith("/api/")) {
+    // Never cache API calls, Komga media endpoints or server options; let the app handle unreachable errors
+    if (url.pathname.startsWith("/api/") || url.pathname === "/config.json") {
         return;
     }
 

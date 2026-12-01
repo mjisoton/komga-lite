@@ -33,6 +33,17 @@ if [ -z "${KOMGA_RESOLVER:-}" ]; then
 fi
 export KOMGA_RESOLVER="${KOMGA_RESOLVER:-127.0.0.11}"
 
+# Library tasks (scan, analyze, empty trash...) can be turned off with KOMGA_ALLOW_TASKS=false
+case "$(echo "${KOMGA_ALLOW_TASKS:-true}" | tr '[:upper:]' '[:lower:]')" in
+    true|1|yes|on)  KOMGA_TASKS_ALLOWED=1; KOMGA_TASKS_JSON=true ;;
+    false|0|no|off) KOMGA_TASKS_ALLOWED=0; KOMGA_TASKS_JSON=false ;;
+    *)
+        echo "Komga Lite: ERROR - KOMGA_ALLOW_TASKS must be true or false (got '$KOMGA_ALLOW_TASKS')." >&2
+        exit 1
+        ;;
+esac
+export KOMGA_TASKS_ALLOWED KOMGA_TASKS_JSON
+
 # Only substitute our own variables in templates
 export NGINX_ENVSUBST_FILTER="^KOMGA_"
 

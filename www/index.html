@@ -15,7 +15,7 @@
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-    <link rel="stylesheet" href="style.css?v=9">
+    <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
     <header id="topbar">
@@ -88,6 +88,10 @@
                 <button id="collection-back" class="btn" type="button">← Collections</button>
                 <h2 id="collection-banner-name"></h2>
             </div>
+            <section id="continue-row" class="continue-row hidden" aria-labelledby="continue-title">
+                <h2 id="continue-title">Continue reading</h2>
+                <div id="continue-strip" class="continue-strip"></div>
+            </section>
             <div id="series-grid" class="grid"></div>
             <div id="pagination" class="pagination"></div>
         </section>
@@ -194,6 +198,7 @@
 
         <div id="reader-stage" class="reader-stage mode-paged fit-height">
             <img id="reader-img" alt="Comic page">
+            <img id="reader-img2" class="hidden" alt="Comic page">
         </div>
 
         <div id="reader-hud-bottom" class="reader-hud bottom">
@@ -220,8 +225,8 @@
     </div>
 
     <div id="toast" class="toast hidden"></div>
-    <script src="settings.js?v=9"></script>
-    <script src="app.js?v=9"></script>
-    <script src="reader.js?v=9"></script>
+    <script src="settings.js?v=10"></script>
+    <script src="app.js?v=10"></script>
+    <script src="reader.js?v=10"></script>
 </body>
 </html>

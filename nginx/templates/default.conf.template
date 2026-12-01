@@ -21,6 +21,7 @@ map "$request_method:$uri" $komga_api_allowed {
 
     # Books & pages
     "~^POST:/api/v1/books/list$"                                       1;
+    "~^GET:/api/v1/books/ondeck$"                                      1;
     "~^GET:/api/v1/books/[A-Za-z0-9]+$"                                1;
     "~^GET:/api/v1/books/[A-Za-z0-9]+/(thumbnail|pages|next|previous)$" 1;
     "~^GET:/api/v1/books/[A-Za-z0-9]+/pages/[0-9]+$"                   1;
@@ -32,7 +33,8 @@ map "$request_method:$uri" $komga_api_allowed {
 
     # Library tasks (scan, deep scan, analyze, refresh metadata, empty trash).
     # Komga queues them and answers right away; it only accepts them from admin users.
-    "~^POST:/api/v1/libraries/[A-Za-z0-9]+/(scan|analyze|metadata/refresh|empty-trash)$" 1;
+    # Turned off (403) with KOMGA_ALLOW_TASKS=false.
+    "~^POST:/api/v1/libraries/[A-Za-z0-9]+/(scan|analyze|metadata/refresh|empty-trash)$" ${KOMGA_TASKS_ALLOWED};
 }
 
 server {
@@ -59,6 +61,13 @@ server {
     location = /sw.js {
         add_header Cache-Control "no-cache, no-store, must-revalidate" always;
         try_files $uri =404;
+    }
+
+    # Server options the app needs to know about
+    location = /config.json {
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+        return 200 '{"tasks":${KOMGA_TASKS_JSON}}';
     }
 
     location = /manifest.webmanifest {

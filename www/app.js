@@ -1303,6 +1303,7 @@ function reloadCurrentView(options = {}) {
 async function loadCollectionsList() {
     const grid = document.getElementById("series-grid");
     const gen = ++state.seriesLoadGen;
+    loadContinueReading(); // hides the row
     grid.innerHTML = `<div class="grid-status">Loading collections...</div>`;
     document.getElementById("results-count").textContent = "";
     state.totalPages = 0;
@@ -1363,6 +1364,8 @@ async function loadSeries({ append = false, upToCurrentPage = false } = {}) {
     const grid = document.getElementById("series-grid");
     const infinite = isInfiniteScroll();
     const gen = append ? state.seriesLoadGen : ++state.seriesLoadGen;
+    // Loaded alongside the list and awaited, so restored scroll positions account for the row
+    const continueRow = append ? null : loadContinueReading();
 
     if (!append && !upToCurrentPage) {
         grid.innerHTML = `<div class="grid-status">Loading series...</div>`;
@@ -1461,6 +1464,7 @@ async function loadSeries({ append = false, upToCurrentPage = false } = {}) {
             renderSeriesGrid(items, { append });
         }
 
+        await continueRow;
         renderPagination();
         syncConnectionBanner();
     } catch {
@@ -1476,6 +1480,76 @@ async function loadSeries({ append = false, upToCurrentPage = false } = {}) {
         grid.innerHTML = `<div class="grid-status error">${escapeHtml(getUnreachableMessage("Unable to load series right now."))}</div>`;
         syncConnectionBanner();
     }
+}
+
+// --- Continue reading row ---
+// Books in progress (most recently read first), then the next book of series already started.
+const CONTINUE_MAX = 12;
+let continueGen = 0;
+let continueBooks = new Map();
+
+function shouldShowContinueRow() {
+    return state.view === "series" && !state.collectionId
+        && !state.searchQuery.trim() && !state.statusFilter
+        && (state.page === 0 || isInfiniteScroll())
+        && Prefs.browseFor(state.selectedLibraryId).continueReading;
+}
+
+// Never throws; hides the row when there is nothing to show or Komga can't be reached
+async function loadContinueReading() {
+    const section = document.getElementById("continue-row");
+    const gen = ++continueGen;
+    if (!shouldShowContinueRow()) {
+        section.classList.add("hidden");
+        return;
+    }
+    const lib = state.selectedLibraryId;
+    const conditions = [{ readStatus: { operator: "is", value: "IN_PROGRESS" } }];
+    if (lib) conditions.push({ libraryId: { operator: "is", value: lib } });
+    try {
+        const [inProgress, onDeck] = await Promise.all([
+            api(`/books/list?size=${CONTINUE_MAX}&sort=${encodeURIComponent("readProgress.readDate,desc")}`, {
+                method: "POST",
+                body: JSON.stringify({ condition: { allOf: conditions } })
+            }),
+            api(`/books/ondeck?size=${CONTINUE_MAX}${lib ? `&library_id=${encodeURIComponent(lib)}` : ""}`).catch(() => null)
+        ]);
+        if (gen !== continueGen) return;
+        const books = [];
+        const seen = new Set();
+        for (const b of [...(inProgress?.content || []), ...(onDeck?.content || [])]) {
+            if (!b?.id || seen.has(b.id) || books.length >= CONTINUE_MAX) continue;
+            seen.add(b.id);
+            books.push(b);
+        }
+        renderContinueRow(books);
+    } catch {
+        if (gen === continueGen) section.classList.add("hidden");
+    }
+}
+
+function renderContinueRow(books) {
+    continueBooks = new Map(books.map(b => [String(b.id), b]));
+    document.getElementById("continue-row").classList.toggle("hidden", !books.length);
+    const strip = document.getElementById("continue-strip");
+    strip.innerHTML = books.map(b => {
+        const total = b.media?.pagesCount || 1;
+        const page = b.readProgress && !b.readProgress.completed ? (b.readProgress.page || 0) : 0;
+        const pct = Math.round((page / total) * 100);
+        const series = b.seriesTitle || b.metadata?.title || b.name;
+        const num = b.metadata?.number ? `#${b.metadata.number}` : (b.metadata?.title || b.name);
+        const sub = page > 0 ? `${num} · ${page}/${total}` : `${num} · Next`;
+        return `
+            <a class="continue-card" href="${escapeHtml(buildBookUrl(b))}" data-book="${escapeHtml(b.id)}" title="${escapeHtml(`${series} — ${b.metadata?.title || b.name}`)}">
+                <span class="continue-thumb">
+                    <img src="/api/v1/books/${encodeURIComponent(b.id)}/thumbnail" loading="lazy" alt="">
+                    ${pct > 0 ? `<span class="progress-bar" style="width:${pct}%"></span>` : ""}
+                </span>
+                <span class="continue-title">${escapeHtml(series)}</span>
+                <span class="continue-sub">${escapeHtml(sub)}</span>
+            </a>`;
+    }).join("");
+    strip.querySelectorAll("img").forEach(attachImagePlaceholder);
 }
 
 // Back to the list after reading: refresh read badges and return to the same scroll position
@@ -1912,6 +1986,8 @@ const READER_SETTING_FIELDS = [
       options: { height: "Fit height", width: "Fit width", screen: "Fit screen (whole page)", original: "Original size" } },
     { key: "direction", label: "Reading direction", when: r => r.mode === "paged",
       options: { ltr: "Left to right", rtl: "Right to left (manga)" } },
+    { key: "spread", label: "Two pages side by side", when: r => r.mode === "paged",
+      options: { off: "Off", landscape: "When the screen is wider than tall", always: "Always" } },
     { key: "verticalWidth", label: "Page width", when: r => r.mode === "vertical",
       options: { 0: "Full width", 600: "600 px", 800: "800 px", 1000: "1000 px", 1200: "1200 px" } },
     { key: "pageGap", label: "Gap between pages", when: r => r.mode === "vertical",
@@ -1995,6 +2071,7 @@ function renderSettingsModal() {
         <section class="settings-section">
             <h3>Browsing</h3>
             ${settingRowHtml("libraryBrowse", { key: "infiniteScroll", label: "Infinite scroll (instead of pages)", type: "bool" }, Prefs.browseFor(libId).infiniteScroll)}
+            ${settingRowHtml("libraryBrowse", { key: "continueReading", label: "Show “Continue reading”", type: "bool" }, Prefs.browseFor(libId).continueReading)}
         </section>
         <p class="muted settings-sync">Interface options apply to every library: open Settings from “All Libraries” to change them.</p>`;
     } else {
@@ -2179,16 +2256,21 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     // Reload the list when infinite scroll is switched for the library being shown
     // (switching library reloads the list by itself)
-    let lastInfinite = { libraryId: state.selectedLibraryId, value: isInfiniteScroll() };
+    const browseSnapshot = () => ({ libraryId: state.selectedLibraryId, ...Prefs.browseFor(state.selectedLibraryId) });
+    let lastBrowse = browseSnapshot();
     Prefs.onChange((prefs, source) => {
         if (source === "sync") return;
         applyUiScale();
-        const now = { libraryId: state.selectedLibraryId, value: isInfiniteScroll() };
-        const changed = now.libraryId === lastInfinite.libraryId && now.value !== lastInfinite.value;
-        lastInfinite = now;
-        if (changed) {
+        const now = browseSnapshot();
+        const sameLibrary = now.libraryId === lastBrowse.libraryId;
+        const infiniteChanged = sameLibrary && now.infiniteScroll !== lastBrowse.infiniteScroll;
+        const continueChanged = sameLibrary && now.continueReading !== lastBrowse.continueReading;
+        lastBrowse = now;
+        if (infiniteChanged) {
             state.page = 0;
             if (!state.activeSeries) reloadCurrentView();
+        } else if (continueChanged && !state.activeSeries) {
+            loadContinueReading();
         }
     });
 
@@ -2278,7 +2360,23 @@ document.addEventListener("DOMContentLoaded", async () => {
         searchInput.focus();
     };
 
-    // Library tasks menu
+    // Continue reading: open the book in place (links still work with middle-click / new tab)
+    document.getElementById("continue-strip").addEventListener("click", (e) => {
+        const card = e.target.closest(".continue-card");
+        const book = card && continueBooks.get(card.dataset.book);
+        if (!book || !isPlainLeftClick(e)) return;
+        e.preventDefault();
+        rememberListScroll();
+        openReader(book, { incognito: false });
+    });
+
+    // Library tasks menu (hidden when the server sets KOMGA_ALLOW_TASKS=false)
+    fetch("/config.json", { cache: "no-store" })
+        .then(res => (res.ok ? res.json() : null))
+        .then(cfg => {
+            if (cfg?.tasks === false) document.querySelector(".ops-wrap").classList.add("hidden");
+        })
+        .catch(() => {});
     document.getElementById("ops-btn").onclick = (e) => {
         e.stopPropagation();
         setOpsMenuOpen(!isOpsMenuOpen());
