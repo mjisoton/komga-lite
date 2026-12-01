@@ -16,7 +16,7 @@ It is plain HTML/JS served by nginx (about 12 MB of RAM, no build step).
 3. Add the service (see [docker-compose.example.yml](docker-compose.example.yml)):
    ```yaml
    komga-lite:
-     build: https://github.com/mjisoton/komga-lite.git
+     image: ghcr.io/mjisoton/komga-lite:latest
      restart: unless-stopped
      environment:
        KOMGA_URL: http://komga:25600
@@ -24,7 +24,9 @@ It is plain HTML/JS served by nginx (about 12 MB of RAM, no build step).
      ports:
        - "8080:80"
    ```
-4. `docker compose up -d --build` and open `http://localhost:8080`.
+4. `docker compose up -d` and open `http://localhost:8080`.
+
+Images are built for amd64, arm64 and armv7. Tags: `latest` (newest release), `1.2.3` / `1.2` / `1` (pin a version), `edge` (latest commit on `main`). To build it yourself instead, replace `image:` with `build: https://github.com/mjisoton/komga-lite.git`. Changes in each version are listed on the [Releases](https://github.com/mjisoton/komga-lite/releases) page.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -38,6 +40,10 @@ There is no login: **anyone who can open Komga Lite acts as the API key's Komga 
 ## Development
 
 `python3 tools/mock_komga.py` serves the app with a fake Komga on port 8099. `tools/run-browser-tests.sh` runs the browser tests (needs Chromium).
+
+## Releasing
+
+Push a version tag: `git tag v1.2.3 && git push origin v1.2.3`. GitHub Actions publishes the image and creates a release whose notes list the commits since the previous tag (tags with a suffix, like `v1.3.0-rc1`, become pre-releases).
 
 ## License
 
