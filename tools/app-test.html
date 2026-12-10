@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<!-- Dev-only test for collections, infinite scroll, settings sync, history and reader modes.
+     Run: python3 tools/mock_komga.py (fresh start), then open http://127.0.0.1:8099/__tools/app-test.html -->
+<html>
+<head><meta charset="UTF-8"><title>App test</title>
+<style>body{background:#222;color:#eee;font:14px monospace} iframe{border:1px solid #555}</style></head>
+<body>
+<iframe id="f" width="1200" height="800"></iframe>
+<pre id="out">running...</pre>
+<script>
+const out = [];
+let failures = 0;
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const check = (name, cond) => { out.push(`${cond ? "PASS" : "FAIL"}  ${name}`); if (!cond) failures++; };
+async function waitFor(fn, ms = 4000) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) { try { if (fn()) return true; } catch {} await sleep(50); }
+    return false;
+}
+
+(async () => {
+    localStorage.clear();
+    const f = document.getElementById("f");
+    const load = (url) => new Promise(r => { f.addEventListener("load", r, { once: true }); f.src = url; });
+    await load("/");
+    let w = f.contentWindow, doc = f.contentDocument;
+    const ev = (code) => w.eval(code);
+    const $ = (sel) => doc.querySelector(sel);
+    const cards = () => doc.querySelectorAll("#series-grid .card").length;
+    const click = (sel) => $(sel).click();
+
+    try {
+        check("series list loads (40 cards)", await waitFor(() => cards() === 40));
+
+        // --- Collections ---
+        click('#view-toggle .seg[data-view="collections"]');
+        check("collections view lists 3 collections", await waitFor(() => doc.querySelectorAll(".collection-card").length === 3));
+        check("status filters hidden in collection list", getComputedStyle($("#status-filters")).display === "none");
+        $(".collection-card .card-title").click();
+        check("opening a collection shows its 4 series", await waitFor(() => cards() === 4 && !$(".collection-card")));
+        check("collection banner shows name", !$("#collection-banner").classList.contains("hidden") && $("#collection-banner-name").textContent === "Favorites");
+        check("URL has ?collection=", w.location.search.includes("collection=COL1"));
+        click('#status-filters .pill[data-status="UNREAD"]');
+        await sleep(300);
+        check("status filter works inside collection", cards() === 4);
+        click('#status-filters .pill[data-status=""]');
+        await sleep(200);
+
+        // Back button leaves the collection
+        w.history.back();
+        check("browser Back returns to collection list", await waitFor(() => doc.querySelectorAll(".collection-card").length === 3));
+
+        // Library filter on collections
+        doc.querySelectorAll("#library-tabs .tab")[2].click(); // Manga
+        await sleep(400);
+        check("collections filtered by library", doc.querySelectorAll(".collection-card").length >= 1);
+        doc.querySelectorAll("#library-tabs .tab")[0].click();
+        await sleep(300);
+        click('#view-toggle .seg[data-view="series"]');
+        check("back to series view", await waitFor(() => cards() === 40));
+
+        // --- Series navigation & Back button ---
+        w.scrollTo(0, 600);
+        await sleep(100);
+        doc.querySelectorAll("#series-grid .card .card-title")[10].click();
+        check("opening a series shows its books", await waitFor(() => !$("#view-books").classList.contains("hidden") && doc.querySelectorAll("#books-grid .card").length > 0));
+        check("series page starts at the top", w.scrollY === 0);
+        w.history.back();
+        check("Back returns to the list", await waitFor(() => !$("#view-series").classList.contains("hidden") && cards() === 40));
+        await sleep(200);
+        check(`list scroll position restored (${w.scrollY})`, Math.abs(w.scrollY - 600) < 5);
+
+        // --- Infinite scroll ---
+        ev('Prefs.set("browse", { infiniteScroll: true })');
+        check("infinite scroll: first page loaded", await waitFor(() => cards() === 40));
+        check("infinite scroll: no page buttons", !$("#prev-page"));
+        w.scrollTo(0, doc.body.scrollHeight);
+        check("infinite scroll: scrolling down loads more", await waitFor(() => cards() > 40));
+        check("infinite scroll: keeps loading to 150", await waitFor(() => { w.scrollTo(0, doc.body.scrollHeight); return cards() === 150; }, 8000));
+        ev('Prefs.set("browse", { infiniteScroll: false })');
+        check("turning it off restores pages", await waitFor(() => cards() === 40 && $("#next-page")));
+
+        // --- Remembered choices ---
+        $("#sort-select").value = "created,desc";
+        $("#sort-select").dispatchEvent(new Event("change"));
+        await sleep(300);
+        const stored = JSON.parse(localStorage.getItem("komga_lite_prefs_v1"));
+        check("sort remembered on this device", stored.browse.sort === "created,desc");
+        await sleep(1800); // sync delay
+        const server = await (await fetch("/api/v1/client-settings/user/list")).json();
+        const remote = JSON.parse(server["komgalite.prefs"]?.value || "{}");
+        check("settings synced to Komga", remote.browse?.sort === "created,desc");
+
+        // Another device: local storage empty -> settings come from Komga
+        localStorage.clear();
+        await load("/");
+        w = f.contentWindow; doc = f.contentDocument;
+        await waitFor(() => cards() === 40);
+        check("new device picks up synced sort", doc.querySelector("#sort-select").value === "created,desc");
+
+        // --- Search clear button ---
+        const searchEl = $("#search-input");
+        check("clear button hidden when search is empty", $("#search-clear-btn").classList.contains("hidden"));
+        searchEl.value = "Shadow";
+        searchEl.dispatchEvent(new Event("input", { bubbles: true }));
+        check("clear button shown while typing", !$("#search-clear-btn").classList.contains("hidden"));
+        check("search filters the list", await waitFor(() => cards() > 0 && cards() < 40));
+        click("#search-clear-btn");
+        check("clear button empties the search", searchEl.value === "" && $("#search-clear-btn").classList.contains("hidden"));
+        check("clearing restores the full list", await waitFor(() => cards() === 40));
+
+        // --- Settings modal: All Libraries = interface only ---
+        doc.getElementById("settings-btn").click();
+        check("settings modal opens", !doc.getElementById("settings-modal").classList.contains("hidden"));
+        check("All Libraries: only interface options", Boolean(doc.getElementById("set-ui-scale"))
+            && !doc.getElementById("set-reader-mode") && !doc.getElementById("set-libraryBrowse-infiniteScroll"));
+        doc.getElementById("settings-done").click();
+
+        // --- Settings modal: a library = its reader & browsing options ---
+        doc.querySelectorAll("#library-tabs .tab")[1].click(); // Comics
+        await waitFor(() => cards() > 0);
+        doc.getElementById("settings-btn").click();
+        check("library settings title names the library", doc.getElementById("settings-title").textContent.includes("Comics"));
+        check("library: reader & browsing, no interface", doc.querySelectorAll("#settings-body .setting-row").length >= 10
+            && Boolean(doc.getElementById("set-libraryBrowse-infiniteScroll")) && !doc.getElementById("set-ui-scale"));
+        const inf = doc.getElementById("set-libraryBrowse-infiniteScroll");
+        inf.checked = true;
+        inf.dispatchEvent(new Event("change", { bubbles: true }));
+        check("infinite scroll saved for Comics only", w.eval('Prefs.browseFor("LIBCOMICS").infiniteScroll') === true
+            && w.eval('Prefs.browseFor("LIBMANGA").infiniteScroll') === false && w.eval('Prefs.browseFor("").infiniteScroll') === false);
+        check("Comics list switches to infinite scroll", await waitFor(() => !$("#next-page")));
+        doc.getElementById("settings-done").click();
+        doc.querySelectorAll("#library-tabs .tab")[2].click(); // Manga
+        check("Manga keeps pages", await waitFor(() => Boolean($("#next-page")) || cards() <= 40));
+        doc.querySelectorAll("#library-tabs .tab")[1].click();
+        await waitFor(() => cards() > 0);
+        doc.getElementById("settings-btn").click();
+        const inf2 = doc.getElementById("set-libraryBrowse-infiniteScroll");
+        inf2.checked = false;
+        inf2.dispatchEvent(new Event("change", { bubbles: true }));
+        const modeSel = doc.getElementById("set-reader-mode");
+        modeSel.value = "vertical";
+        modeSel.dispatchEvent(new Event("change", { bubbles: true }));
+        check("vertical-only options appear", Boolean(doc.getElementById("set-reader-pageGap")) && !doc.getElementById("set-reader-fit"));
+        check("choice saved", w.eval("Prefs.reader.mode") === "vertical");
+        doc.getElementById("settings-done").click();
+
+        // --- Vertical reader ---
+        w.history.pushState({}, "", "/?book=B0003N01");
+        w.dispatchEvent(new PopStateEvent("popstate"));
+        const stage = () => doc.getElementById("reader-stage");
+        check("vertical mode builds a strip of 24 pages", await waitFor(() => doc.querySelectorAll("#reader-strip img").length === 24));
+        await sleep(300);
+        stage().scrollTop = doc.querySelectorAll("#reader-strip img")[9].offsetTop + 5;
+        check("scrolling updates the page number", await waitFor(() => w.eval("state.reader.page") === 10));
+        check("pages near the view are loaded", Boolean(doc.querySelectorAll("#reader-strip img")[10].getAttribute("src")));
+        check("far pages are not loaded yet", !doc.querySelectorAll("#reader-strip img")[23].getAttribute("src"));
+        await sleep(1000);
+        const book = await (await fetch("/api/v1/books/B0003N01")).json();
+        check(`progress saved while scrolling (page ${book.readProgress?.page})`, book.readProgress?.page === 10);
+        stage().scrollTop = stage().scrollHeight;
+        check("reaching the end marks the book read", await waitFor(() => w.eval("state.reader.completed") === true));
+        check("mark button switches to 'Mark unread'", doc.getElementById("reader-mark-btn").textContent === "Mark unread");
+
+        // Switch to paged + right-to-left while open
+        w.eval('Prefs.set("reader", { mode: "paged", direction: "rtl", fit: "screen" })');
+        check("switching to paged removes the strip", await waitFor(() => !doc.getElementById("reader-strip") && !doc.getElementById("reader-img").classList.contains("hidden")));
+        w.eval("state.reader.page = 5; renderReaderPage()");
+        const tap = (x) => stage().dispatchEvent(new w.MouseEvent("click", { clientX: x, clientY: 300, bubbles: true }));
+        tap(20);
+        check("RTL: tap left side -> next page", await waitFor(() => w.eval("state.reader.page") === 6));
+        tap(1180);
+        check("RTL: tap right side -> previous page", await waitFor(() => w.eval("state.reader.page") === 5));
+        check("RTL: bottom buttons relabelled", doc.getElementById("page-prev").textContent.includes("Next"));
+
+        // End of book -> next book
+        w.eval('Prefs.set("reader", { direction: "ltr", endOfBook: "next" })');
+        w.eval("state.reader.page = 24; renderReaderPage(); turnPage(1)");
+        check("end of book opens the next book", await waitFor(() => w.eval("state.reader.book?.id") === "B0003N02"));
+
+        // Close returns to series
+        doc.getElementById("reader-close").click();
+        check("close button closes the reader", await waitFor(() => doc.getElementById("reader").classList.contains("hidden")));
+        check("no book left in the URL", !w.location.search.includes("book="));
+
+        // Settings opened from a series follow that series' library
+        w.eval('Prefs.setActiveLibrary("")');
+        doc.getElementById("settings-btn").click();
+        check("settings from a series use its library", w.eval("Prefs.activeLibraryId") === w.eval("state.activeSeries.libraryId")
+            && Boolean(doc.getElementById("set-reader-mode")));
+        doc.getElementById("settings-done").click();
+
+        // --- Library tasks menu ---
+        w.history.back();
+        await waitFor(() => !$("#view-series").classList.contains("hidden"));
+        doc.querySelectorAll("#library-tabs .tab")[2].click(); // Manga
+        await sleep(300);
+        click("#ops-btn");
+        check("tasks menu opens", !$("#ops-menu").classList.contains("hidden") && doc.querySelectorAll("#ops-menu .ops-item").length === 5);
+        check("tasks menu names the library", $("#ops-menu .ops-menu-title").textContent === "Manga");
+        click('#ops-menu [data-task="deep-scan"]');
+        check("menu closes after picking a task", $("#ops-menu").classList.contains("hidden"));
+        await sleep(300);
+        let tasks = await (await fetch("/api/__mock/tasks")).json();
+        check("deep scan sent for Manga", tasks.length === 1 && tasks[0].library === "LIBMANGA" && tasks[0].task === "scan" && tasks[0].deep);
+        click("#ops-btn");
+        click('#ops-menu [data-task="empty-trash"]');
+        check("empty trash asks for confirmation", !$("#ops-menu").classList.contains("hidden") && $('#ops-menu [data-task="empty-trash"]').classList.contains("confirming"));
+        click('#ops-menu [data-task="empty-trash"]');
+        await sleep(300);
+        tasks = await (await fetch("/api/__mock/tasks")).json();
+        check("empty trash sent after confirming", tasks.length === 2 && tasks[1].task === "empty-trash");
+        doc.querySelectorAll("#library-tabs .tab")[0].click(); // All Libraries
+        await sleep(300);
+        click("#ops-btn");
+        click('#ops-menu [data-task="analyze"]');
+        await sleep(400);
+        tasks = await (await fetch("/api/__mock/tasks")).json();
+        check("All Libraries: task sent to every library", tasks.filter(t => t.task === "analyze").length === 3);
+        click("#ops-btn");
+        doc.body.click();
+        check("clicking outside closes the menu", $("#ops-menu").classList.contains("hidden"));
+
+        // --- Continue reading row ---
+        const rowVisible = () => !$("#continue-row").classList.contains("hidden");
+        const rowHas = (id) => Boolean($(`#continue-row [data-book="${id}"]`));
+        check("Tasks button shown when the server allows tasks", !$(".ops-wrap").classList.contains("hidden"));
+        check("continue reading shows the book in progress", await waitFor(() => rowVisible() && rowHas("B0003N02")));
+        await fetch("/api/v1/books/B0006N01/read-progress", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page: 24, completed: true }) });
+        doc.querySelectorAll("#library-tabs .tab")[1].click(); // Comics
+        check("continue reading adds the next book of a started series", await waitFor(() => rowHas("B0006N02") && rowHas("B0003N02")));
+        searchEl.value = "Shadow";
+        searchEl.dispatchEvent(new Event("input", { bubbles: true }));
+        check("row hidden while searching", await waitFor(() => !rowVisible()));
+        click("#search-clear-btn");
+        check("row back after clearing the search", await waitFor(() => rowVisible()));
+        ev('Prefs.setActiveLibrary("LIBCOMICS"); Prefs.set("libraryBrowse", { continueReading: false })');
+        check("row hidden when turned off for the library", await waitFor(() => !rowVisible()));
+        doc.querySelectorAll("#library-tabs .tab")[0].click(); // All Libraries keeps it
+        check("other views keep the row", await waitFor(() => rowVisible() && rowHas("B0003N02")));
+        doc.querySelectorAll("#library-tabs .tab")[1].click();
+        ev('Prefs.setActiveLibrary("LIBCOMICS"); Prefs.set("libraryBrowse", { continueReading: true })');
+        check("row back when turned on", await waitFor(() => rowVisible()));
+        doc.querySelectorAll("#library-tabs .tab")[2].click(); // Manga: nothing read there
+        check("row hidden when there is nothing to continue", await waitFor(() => !rowVisible()));
+        doc.querySelectorAll("#library-tabs .tab")[1].click();
+        await waitFor(() => rowHas("B0006N02"));
+        $('#continue-row [data-book="B0006N02"]').click();
+        check("clicking a card opens the book", await waitFor(() => w.eval("state.reader.book?.id") === "B0006N02"));
+        doc.getElementById("reader-close").click();
+        check("closing returns to the list with the row", await waitFor(() => doc.getElementById("reader").classList.contains("hidden") && rowVisible()));
+
+        // --- Two-page spreads (frame is landscape) ---
+        ev('Prefs.setActiveLibrary("LIBCOMICS"); Prefs.set("reader", { mode: "paged", spread: "always", direction: "ltr", fit: "screen", endOfBook: "series" })');
+        w.history.pushState({}, "", "/?book=B0012N01");
+        w.dispatchEvent(new PopStateEvent("popstate"));
+        const ind = () => doc.getElementById("page-indicator").textContent;
+        const img2 = () => doc.getElementById("reader-img2");
+        check("spreads: cover shown alone", await waitFor(() => w.eval("state.reader.book?.id") === "B0012N01" && ind() === "1 / 24" && img2().classList.contains("hidden")));
+        await waitFor(() => w.eval("Boolean(state.reader.spreads)"));
+        ev("turnPage(1)");
+        check("spreads: pages 2–3 side by side", await waitFor(() => ind() === "2–3 / 24" && !img2().classList.contains("hidden") && img2().src.endsWith("/pages/3")));
+        ev("turnPage(1)");
+        check("spreads: next turn shows 4–5", ind() === "4–5 / 24");
+        ev("turnPage(1)");
+        check("spreads: wide page 6 shown alone", ind() === "6 / 24" && img2().classList.contains("hidden"));
+        ev("turnPage(-1)");
+        check("spreads: going back shows 4–5", ind() === "4–5 / 24");
+        const slider = doc.getElementById("page-slider");
+        slider.value = 3;
+        slider.dispatchEvent(new Event("input"));
+        check("spreads: slider to page 3 shows 2–3", ind() === "2–3 / 24" && w.eval("state.reader.page") === 2);
+        const order = () => img2().getBoundingClientRect().left > doc.getElementById("reader-img").getBoundingClientRect().left;
+        await sleep(300);
+        check("spreads: left to right puts page 2 on the left", order());
+        ev('Prefs.set("reader", { direction: "rtl" })');
+        await sleep(200);
+        check("spreads: right to left puts page 2 on the right", !order());
+        ev('Prefs.set("reader", { direction: "ltr" })');
+        ev("state.reader.page = 21; renderPagedPage()");
+        await sleep(400);
+        const b12 = await (await fetch("/api/v1/books/B0012N01")).json();
+        check(`spreads: progress saved as the last page shown (${b12.readProgress?.page})`, b12.readProgress?.page === 22);
+        ev('Prefs.set("reader", { spread: "landscape" })');
+        check("spreads: 'landscape' pairs pages on a wide screen", ind() === "21–22 / 24");
+        f.width = 600; f.height = 900;
+        check("spreads: turning the screen portrait shows one page", await waitFor(() => ind() === "21 / 24" && img2().classList.contains("hidden")));
+        f.width = 1200; f.height = 800;
+        check("spreads: back to landscape pairs again", await waitFor(() => ind() === "21–22 / 24"));
+        ev('Prefs.set("reader", { spread: "off" })');
+        check("spreads: off shows one page", await waitFor(() => ind() === "21 / 24"));
+        doc.getElementById("reader-close").click();
+        await waitFor(() => doc.getElementById("reader").classList.contains("hidden"));
+
+        // Per-library reader settings
+        w.eval('Prefs.setActiveLibrary("LIBMANGA"); Prefs.setLibraryReader(true); Prefs.set("reader", { direction: "rtl" })');
+        check("library override applies", w.eval("Prefs.reader.direction") === "rtl");
+        w.eval('Prefs.setActiveLibrary("LIBCOMICS")');
+        check("other libraries keep the defaults", w.eval("Prefs.reader.direction") === "ltr");
+        w.eval('Prefs.setActiveLibrary("LIBMANGA"); Prefs.setLibraryReader(false)');
+        check("turning it off returns to defaults", w.eval("Prefs.reader.direction") === "ltr" && !w.eval("Prefs.hasLibraryReader"));
+        w.eval('Prefs.setActiveLibrary("")');
+
+        // Interface size
+        w.eval('Prefs.set("ui", { scale: "compact" })');
+        check("interface size applies", doc.documentElement.dataset.scale === "compact");
+    } catch (err) {
+        check(`test crashed: ${err.message}`, false);
+    }
+
+    out.push(failures ? `\n${failures} FAILED` : "\nALL PASSED");
+    document.getElementById("out").textContent = out.join("\n");
+    // Test runners read the results from the title
+    document.title = (failures ? "FAILED" : "PASSED") + " || " + out.join(" || ");
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+# Example: Komga + Komga Lite side by side.
+# Copy to docker-compose.yml, put your API key in a .env file (KOMGA_API_KEY=...), then: docker compose up -d
+services:
+
+  komga:
+    image: gotson/komga
+    container_name: komga
+    restart: unless-stopped
+    volumes:
+      - ./komga/config:/config
+      - /path/to/your/comics:/data:ro
+    ports:
+      - "25600:25600"
+
+  komga-lite:
+    image: ghcr.io/mjisoton/komga-lite:latest
+    container_name: komga-lite
+    restart: unless-stopped
+    environment:
+      KOMGA_URL: http://komga:25600
+      KOMGA_API_KEY: ${KOMGA_API_KEY:?Set KOMGA_API_KEY in your .env file}
+    ports:
+      - "8080:80"
+    depends_on:
+      - komga

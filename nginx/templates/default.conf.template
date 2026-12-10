@@ -1,0 +1,112 @@
+# Komga Lite - nginx config template.
+# ${KOMGA_*} placeholders are filled from environment variables when the container starts.
+
+# Only the Komga API calls used by Komga Lite are forwarded. Everything else gets 403,
+# so exposing Komga Lite never exposes admin or destructive endpoints of the API key's user.
+map "$request_method:$uri" $komga_api_allowed {
+    default 0;
+
+    # Libraries & collections
+    "~^GET:/api/v1/libraries$"                                         1;
+    "~^GET:/api/v1/collections$"                                       1;
+    "~^GET:/api/v1/collections/[A-Za-z0-9]+$"                          1;
+    "~^GET:/api/v1/collections/[A-Za-z0-9]+/(series|thumbnail)$"       1;
+    "~^PATCH:/api/v1/collections/[A-Za-z0-9]+$"                        1;
+
+    # Series
+    "~^POST:/api/v1/series/list$"                                      1;
+    "~^GET:/api/v1/series/[A-Za-z0-9]+$"                               1;
+    "~^GET:/api/v1/series/[A-Za-z0-9]+/thumbnail$"                     1;
+    "~^(POST|DELETE):/api/v1/series/[A-Za-z0-9]+/read-progress$"       1;
+
+    # Books & pages
+    "~^POST:/api/v1/books/list$"                                       1;
+    "~^GET:/api/v1/books/ondeck$"                                      1;
+    "~^GET:/api/v1/books/[A-Za-z0-9]+$"                                1;
+    "~^GET:/api/v1/books/[A-Za-z0-9]+/(thumbnail|pages|next|previous)$" 1;
+    "~^GET:/api/v1/books/[A-Za-z0-9]+/pages/[0-9]+$"                   1;
+    "~^(PATCH|DELETE):/api/v1/books/[A-Za-z0-9]+/read-progress$"       1;
+
+    # Per-user client settings (used to sync Komga Lite preferences between devices)
+    "~^GET:/api/v1/client-settings/user/list$"                         1;
+    "~^(PATCH|DELETE):/api/v1/client-settings/user$"                   1;
+
+    # Library tasks (scan, deep scan, analyze, refresh metadata, empty trash).
+    # Komga queues them and answers right away; it only accepts them from admin users.
+    # Turned off (403) with KOMGA_ALLOW_TASKS=false.
+    "~^POST:/api/v1/libraries/[A-Za-z0-9]+/(scan|analyze|metadata/refresh|empty-trash)$" ${KOMGA_TASKS_ALLOWED};
+}
+
+# Thumbnails: successful answers are kept by the browser for 60 days; errors (Komga down, 404...)
+# are never stored, so a failed thumbnail is retried next time instead of staying broken.
+map $status $thumbnail_cache_control {
+    ~^2     "private, max-age=5184000";
+    304     "private, max-age=5184000";
+    default "no-store";
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    server_tokens off;
+    client_max_body_size 1m;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json application/manifest+json image/svg+xml;
+
+    resolver ${KOMGA_RESOLVER} valid=30s ipv6=off;
+
+    # HTML, service worker and manifest must always revalidate so updates show up immediately
+    location = /index.html {
+        add_header Cache-Control "no-cache" always;
+        try_files $uri =404;
+    }
+
+    location = /sw.js {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+        try_files $uri =404;
+    }
+
+    # Server options the app needs to know about
+    location = /config.json {
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+        return 200 '{"tasks":${KOMGA_TASKS_JSON}}';
+    }
+
+    location = /manifest.webmanifest {
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache" always;
+        try_files $uri =404;
+    }
+
+    # Static assets (versioned with ?v=...) - cache for 30 days
+    location ~* \.(?:css|js|svg|png|jpg|jpeg|webp|ico|woff2?)$ {
+        add_header Cache-Control "public, max-age=2592000" always;
+        try_files $uri =404;
+    }
+
+    # Thumbnails rarely change: the browser keeps them for 60 days. Komga's ETag/Last-Modified
+    # are passed through, so once a copy expires the browser revalidates it (usually a 304).
+    location ~ ^/api/v1/(?:series|books|collections)/[A-Za-z0-9]+/thumbnail$ {
+        include /etc/nginx/conf.d/komga-proxy.inc;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Expires;
+        proxy_hide_header Pragma;
+        add_header Cache-Control $thumbnail_cache_control always;
+    }
+
+    location /api/ {
+        include /etc/nginx/conf.d/komga-proxy.inc;
+    }
+
+    # Single-page app: unknown paths fall back to index.html
+    location / {
+        add_header Cache-Control "no-cache" always;
+        try_files $uri $uri/ /index.html;
+    }
+}
