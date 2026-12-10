@@ -69,7 +69,8 @@ jobs:
 
           # Candidates: untagged, older than the newest KEEP, not protected
           jq -r --argjson keep "$KEEP" \
-            '.[$keep:][] | select((.metadata.container.tags | length) == 0) | "\(.id) \(.name)"' versions.json |
+            '.[$keep:][] | select((.metadata.container.tags | length) == 0) | "\(.id) \(.name)"' versions.json > candidates.txt
+          echo "Protected digests: $(wc -l < protected.txt); candidates: $(wc -l < candidates.txt)"
           while read -r id digest; do
             if grep -qxF "$digest" protected.txt; then
               echo "keep (child of a tagged image): $id $digest"
@@ -79,4 +80,4 @@ jobs:
               echo "deleting: $id $digest"
               gh api -X DELETE "${api}/${id}" < /dev/null > /dev/null
             fi
-          done
+          done < candidates.txt
