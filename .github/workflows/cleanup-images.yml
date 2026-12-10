@@ -1,0 +1,82 @@
+# Prunes old container versions from ghcr.io, keeping the newest KEEP versions.
+#
+# - Tagged versions are never deleted (releases and edge/sha images stay).
+# - Child manifests (per-platform images and attestations) of every tagged
+#   image are protected, so the tagged images keep working.
+# - Only untagged versions older than the newest KEEP are deleted.
+# - Any manifest that can't be read aborts the run before anything is deleted.
+#
+# Runs weekly and on demand. Manual runs default to a dry run (list only).
+name: Clean up images
+
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "List what would be deleted without deleting it"
+        type: boolean
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  KEEP: "20"
+  OWNER: ${{ github.repository_owner }}
+  PKG: ${{ github.event.repository.name }}
+  DRY_RUN: ${{ !(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) }}
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prune untagged versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          api="/users/${OWNER}/packages/container/${PKG}/versions"
+
+          # All versions, newest first
+          gh api --paginate "${api}?per_page=100" | jq -s 'add | sort_by(.created_at) | reverse' > versions.json
+          echo "Found $(jq length versions.json) versions; keeping the newest ${KEEP}."
+
+          # Protected digests: every tagged version, plus the child manifests of tagged indexes
+          : > protected.txt
+          jq -r '.[] | select((.metadata.container.tags | length) > 0) | .name' versions.json |
+          while read -r digest; do
+            echo "$digest" >> protected.txt
+            docker buildx imagetools inspect "${IMAGE}@${digest}" --raw < /dev/null |
+              jq -r '.manifests[]?.digest // empty' >> protected.txt
+          done
+          sort -u -o protected.txt protected.txt
+
+          # Candidates: untagged, older than the newest KEEP, not protected
+          jq -r --argjson keep "$KEEP" \
+            '.[$keep:][] | select((.metadata.container.tags | length) == 0) | "\(.id) \(.name)"' versions.json |
+          while read -r id digest; do
+            if grep -qxF "$digest" protected.txt; then
+              echo "keep (child of a tagged image): $id $digest"
+            elif [ "$DRY_RUN" = "true" ]; then
+              echo "would delete: $id $digest"
+            else
+              echo "deleting: $id $digest"
+              gh api -X DELETE "${api}/${id}" < /dev/null > /dev/null
+            fi
+          done
