@@ -12,7 +12,7 @@ const PREFS_SYNC_DELAY_MS = 1500;
 const DEVICE_CLASS = window.matchMedia("(hover: none) and (pointer: coarse)").matches ? "touch" : "desktop";
 const DEVICE_LABEL = DEVICE_CLASS === "touch" ? "phones & tablets" : "desktop";
 
-const PAGE_SIZES = [20, 40, 80, 120];
+const PAGE_SIZES = [20, 40, 80, 120, 240];
 const SORT_OPTIONS = [
     "metadata.titleSort,asc", "metadata.titleSort,desc", "lastModified,desc",
     "created,desc", "booksCount,asc", "booksCount,desc"
