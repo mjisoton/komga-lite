@@ -1,6 +1,6 @@
 # Builds the Komga Lite image and publishes it to GitHub Container Registry (ghcr.io).
 #
-#   push to main      -> ghcr.io/<owner>/komga-lite:edge (+ :sha-xxxxxxx)
+#   push to main      -> ghcr.io/<owner>/komga-lite:latest (+ :edge, :sha-xxxxxxx)
 #   push tag v1.2.3   -> :1.2.3 (full semver only), and a GitHub Release with the changelog
 #   pull request      -> build only (nothing is published)
 name: Docker image
@@ -57,7 +57,10 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.IMAGE }}
+          # Only main moves :latest, so tagging an older commit never rolls it back
+          flavor: latest=false
           tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=edge,branch=main
             type=semver,pattern={{version}}
             type=sha,enable=${{ github.ref == 'refs/heads/main' }}
