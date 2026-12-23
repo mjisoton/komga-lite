@@ -26,7 +26,7 @@ It is plain HTML/JS served by nginx (about 12 MB of RAM, no build step).
    ```
 4. `docker compose up -d` and open `http://localhost:8080`.
 
-Images are built for amd64, arm64 and armv7. Tags: `latest` (newest release), `1.2.3` / `1.2` / `1` (pin a version), `edge` (latest commit on `main`). To build it yourself instead, replace `image:` with `build: https://github.com/mjisoton/komga-lite.git`. Changes in each version are listed on the [Releases](https://github.com/mjisoton/komga-lite/releases) page.
+Images are built for amd64, arm64 and armv7. Tags: `latest` (newest build from `main`, same as `edge`), `1.2.3` (pin a version). To upgrade: `docker compose pull && docker compose up -d`. To build it yourself instead, replace `image:` with `build: https://github.com/mjisoton/komga-lite.git`. Changes in each version are listed on the [Releases](https://github.com/mjisoton/komga-lite/releases) page.
 
 | Variable | Default | Description |
 |---|---|---|
