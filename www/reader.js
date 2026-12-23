@@ -271,6 +271,10 @@ function updatePageIndicator(lastShown = state.reader.page) {
     readerEl("page-slider").value = page;
     const shown = lastShown > page ? `${page}–${lastShown}` : `${page}`;
     readerEl("page-indicator").textContent = `${shown} / ${totalPages}`;
+    // The corner badge pads to the width of the total (09/70, 008/120) so it doesn't change size
+    const pad = (n) => String(n).padStart(String(totalPages).length, "0");
+    const badge = lastShown > page ? `${pad(page)}–${pad(lastShown)}` : pad(page);
+    readerEl("reader-page-badge").textContent = `${badge}/${totalPages}`;
     updateDocumentTitle();
 }
 
@@ -587,6 +591,8 @@ function setHudVisible(visible) {
     state.reader.hudVisible = visible;
     readerEl("reader-hud-top").classList.toggle("hud-hidden", !visible);
     readerEl("reader-hud-bottom").classList.toggle("hud-hidden", !visible);
+    // Takes over from the bottom toolbar's page number
+    readerEl("reader-page-badge").classList.toggle("hidden", visible);
 }
 
 function toggleReaderHud() {

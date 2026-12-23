@@ -1135,6 +1135,21 @@ textarea,
     padding-bottom: max(0.6rem, env(safe-area-inset-bottom));
 }
 
+/* Page number shown in the corner while the toolbars are hidden; taps go through it to the page */
+.reader-page-badge {
+    position: fixed;
+    right: max(0.5rem, env(safe-area-inset-right));
+    bottom: max(0.5rem, env(safe-area-inset-bottom));
+    z-index: 105;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    background: rgba(17, 19, 23, 0.7);
+    color: #fff;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75rem;
+    pointer-events: none;
+}
+
 /* Vertical scroll mode: all pages in one column */
 .reader-stage.mode-vertical {
     display: block;

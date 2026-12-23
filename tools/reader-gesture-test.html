@@ -98,6 +98,13 @@ async function waitFor(fn, ms = 3000) {
         const hudBefore = ev("state.reader.hudVisible");
         tap(195);
         check("tap middle -> toggles toolbars", ev("state.reader.hudVisible") !== hudBefore);
+        const badge = doc.getElementById("reader-page-badge");
+        ev("setHudVisible(false)");
+        const [current, total] = doc.getElementById("page-indicator").textContent.split(" / ");
+        check("page badge shown with toolbars hidden", !badge.classList.contains("hidden") && badge.textContent === `${current.padStart(total.length, "0")}/${total}`);
+        ev("setHudVisible(true)");
+        check("page badge hidden with toolbars visible", badge.classList.contains("hidden"));
+        ev(`setHudVisible(${!hudBefore})`);
         tap(195);
 
         // Fit width in landscape: page taller than screen -> swipe down only closes at the top
