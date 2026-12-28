@@ -548,7 +548,7 @@ textarea,
     margin-bottom: 0.75rem;
 }
 .detail-title-group { flex: 1; min-width: 240px; }
-.detail-title-group h1 { font-size: 1.4rem; }
+.detail-title-group h1 { font-size: 1.4rem; cursor: copy; }
 .detail-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .muted { color: var(--muted); font-size: 0.85rem; }
 

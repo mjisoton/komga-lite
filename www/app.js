@@ -342,6 +342,28 @@ function showToast(msg) {
     el._timer = setTimeout(() => el.classList.add("hidden"), 2400);
 }
 
+async function copyToClipboard(text) {
+    // navigator.clipboard only exists on HTTPS or localhost
+    if (navigator.clipboard) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {
+            // fall through to the legacy method
+        }
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const copied = document.execCommand("copy");
+    area.remove();
+    return copied;
+}
+
 function updateResultsCount(totalMatching, totalBeforeClientFilter = null) {
     const el = document.getElementById("results-count");
     if (!el) return;
@@ -2359,6 +2381,12 @@ document.addEventListener("DOMContentLoaded", async () => {
         searchInput.dispatchEvent(new Event("input", { bubbles: true }));
         searchInput.focus();
     };
+
+    // Series page: click the title to copy it
+    document.getElementById("series-title").addEventListener("click", async (e) => {
+        const copied = await copyToClipboard(e.currentTarget.textContent);
+        showToast(copied ? "Title copied" : "Could not copy the title");
+    });
 
     // Continue reading: open the book in place (links still work with middle-click / new tab)
     document.getElementById("continue-strip").addEventListener("click", (e) => {
