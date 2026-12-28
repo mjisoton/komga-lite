@@ -1,6 +1,8 @@
 # Builds the Komga Lite image and publishes it to GitHub Container Registry (ghcr.io).
 #
-#   push to main      -> ghcr.io/<owner>/komga-lite:latest (+ :edge, :sha-xxxxxxx)
+#   push to main      -> ghcr.io/<owner>/komga-lite:latest (+ :1.2.4, :edge, :sha-xxxxxxx),
+#                        tag v1.2.4 and a GitHub Release with the changelog. The patch number
+#                        goes up by one; put #minor or #major in a commit message to raise those.
 #   push tag v1.2.3   -> :1.2.3 (full semver only), and a GitHub Release with the changelog
 #   pull request      -> build only (nothing is published)
 name: Docker image
@@ -9,12 +11,6 @@ on:
   push:
     branches: [main]
     tags: ["v*.*.*"]
-    paths:
-      - Dockerfile
-      - .dockerignore
-      - www/**
-      - nginx/**
-      - .github/workflows/docker.yml
   pull_request:
     branches: [main]
     paths:
@@ -33,7 +29,46 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  # The version this run releases, without the "v". Empty: nothing to release.
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history and tags
+
+      - name: Pick the version
+        id: next
+        run: |
+          set -euo pipefail
+          stable='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          version=""
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            if git tag --points-at HEAD | grep -E "$stable" > /dev/null; then
+              echo "This commit is already released."
+            else
+              last=$(git tag --sort=-v:refname | grep -E "$stable" | sed -n 1p || true)
+              base="${last:-v0.0.0}"
+              IFS=. read -r major minor patch <<< "${base#v}"
+              messages=$(git log "${last:+$last..}HEAD" --format=%B)
+              case "$messages" in
+                *'#major'*) version="$((major + 1)).0.0" ;;
+                *'#minor'*) version="$major.$((minor + 1)).0" ;;
+                *)          version="$major.$minor.$((patch + 1))" ;;
+              esac
+            fi
+          fi
+          echo "Version: ${version:-none}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   image:
+    needs: version
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -62,7 +97,7 @@ jobs:
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=edge,branch=main
-            type=semver,pattern={{version}}
+            type=raw,value=${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.version != '' }}
             type=sha,enable=${{ github.ref == 'refs/heads/main' }}
           labels: |
             org.opencontainers.image.title=Komga Lite
@@ -83,9 +118,9 @@ jobs:
           cache-to: type=gha,mode=max
 
   release:
-    # Only for version tags, after the image is published
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: image
+    # Only after the image is published
+    if: needs.version.outputs.version != ''
+    needs: [version, image]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -96,11 +131,11 @@ jobs:
 
       - name: Write changelog
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: v${{ needs.version.outputs.version }}
           REPO: ${{ github.repository }}
         run: |
-          prev=$(git describe --tags --abbrev=0 --match 'v*.*.*' "${TAG}^" 2>/dev/null || true)
-          range="${prev:+$prev..}$TAG"
+          prev=$(git describe --tags --abbrev=0 --match 'v*.*.*' "${GITHUB_SHA}^" 2>/dev/null || true)
+          range="${prev:+$prev..}$GITHUB_SHA"
           {
             echo "## Changes"
             echo
@@ -121,8 +156,8 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: v${{ needs.version.outputs.version }}
         run: |
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag $prerelease
+          gh release create "$TAG" --title "$TAG" --notes-file notes.md --target "$GITHUB_SHA" $prerelease

@@ -44,7 +44,9 @@ There is no login: **anyone who can open Komga Lite acts as the API key's Komga 
 
 ## Releasing
 
-Push a version tag: `git tag v1.2.3 && git push origin v1.2.3`. GitHub Actions publishes the image and creates a release whose notes list the commits since the previous tag (tags with a suffix, like `v1.3.0-rc1`, become pre-releases).
+Every push to `main` (such as a merged pull request) publishes the image and creates the next patch release, for example `v1.3.0` → `v1.3.1`. Put `#minor` or `#major` in the pull request title or a commit message to raise that number instead. Release notes list the commits since the previous tag.
+
+Pushing a tag by hand still works (`git tag v2.0.0-rc1 && git push origin v2.0.0-rc1`); tags with a suffix become pre-releases.
 
 ## License
 
