@@ -109,6 +109,38 @@ async function waitFor(fn, ms = 4000) {
         check("clear button empties the search", searchEl.value === "" && $("#search-clear-btn").classList.contains("hidden"));
         check("clearing restores the full list", await waitFor(() => cards() === 40));
 
+        // --- Search whitespace ---
+        const parsed = (q) => w.eval(`state.searchQuery = ${JSON.stringify(q)}; JSON.stringify(parseSearchInput())`);
+        check("search: outer whitespace ignored", parsed("  Shadow  ") === parsed("Shadow"));
+        check("search: whitespace inside quoted flags ignored", parsed(' tag:"  Action  " -tag:" Drama " artist:" Jo " ') === parsed('tag:"Action" -tag:"Drama" artist:"Jo"'));
+        check("search: empty quoted flags ignored", parsed('tag:"" genre:"  "') === parsed(""));
+        searchEl.value = "  Shadow  ";
+        searchEl.dispatchEvent(new Event("input", { bubbles: true }));
+        check("search: stored trimmed", await waitFor(() => w.eval("state.searchQuery") === "Shadow"));
+        click("#search-clear-btn");
+        await waitFor(() => cards() === 40);
+
+        // --- Collection indicator ---
+        const badge = () => $("#series-collection-count");
+        const colSeries = (await (await fetch("/api/v1/collections/COL1")).json()).seriesIds[0];
+        await w.openSeriesById(colSeries);
+        check("indicator shown for a series in a collection", await waitFor(() => !badge().classList.contains("hidden") && Number(badge().textContent) >= 1));
+        check("indicator names the collections", $("#series-add-collection").title.includes("Favorites"));
+        click("#series-add-collection");
+        await waitFor(() => doc.querySelectorAll("#collection-list input").length === 3);
+        const boxes = () => Array.from(doc.querySelectorAll("#collection-list input"));
+        const before = boxes().map(b => b.checked);
+        boxes().forEach(b => { b.checked = false; });
+        click("#collection-save");
+        check("indicator hidden after removing from all", await waitFor(() => badge().classList.contains("hidden")));
+        click("#series-add-collection");
+        await waitFor(() => boxes().length === 3);
+        boxes().forEach((b, i) => { b.checked = before[i]; });
+        click("#collection-save");
+        check("indicator back after adding again", await waitFor(() => !badge().classList.contains("hidden")));
+        click("#back-to-series");
+        await waitFor(() => cards() === 40);
+
         // --- Settings modal: All Libraries = interface only ---
         doc.getElementById("settings-btn").click();
         check("settings modal opens", !doc.getElementById("settings-modal").classList.contains("hidden"));
