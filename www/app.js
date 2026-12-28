@@ -472,7 +472,7 @@ function parseSearchInput() {
         });
     }
 
-    const tokenRegex = /(-?[a-zA-Z]+):(?:"([^"]+)"|(\S+))|(\S+)/g;
+    const tokenRegex = /(-?[a-zA-Z]+):(?:"([^"]*)"|(\S+))|(\S+)/g;
     let match;
 
     while ((match = tokenRegex.exec(state.searchQuery.trim())) !== null) {
@@ -707,9 +707,9 @@ function applyAutocompleteSuggestion(value) {
 
     closeAutocomplete();
 
-    state.searchQuery = nextVal;
-saveSearchQuery(nextVal);    
-state.page = 0;
+    state.searchQuery = nextVal.trim();
+    saveSearchQuery(state.searchQuery);
+    state.page = 0;
     showSeriesView({ syncUrl: true });
     loadSeries();
 }
@@ -758,7 +758,7 @@ async function updateAutocomplete(inputEl) {
 
         const pool = currentToken.kind === "tag" ? vocab.tags : vocab.authors;
         const matches = pool
-            .filter(entry => entry.toLowerCase().includes(currentToken.query))
+            .filter(entry => entry.toLowerCase().includes(currentToken.query.trim()))
             .slice(0, 10);
 
         state.autocomplete.tokenInfo = currentToken;
@@ -1025,6 +1025,19 @@ async function loadCollections() {
     state.collections = Array.isArray(data) ? data : (data?.content || []);
 }
 
+// Badge on the "+ Collection" button: how many collections already hold the open series
+function syncCollectionIndicator() {
+    const button = document.getElementById("series-add-collection");
+    const badge = document.getElementById("series-collection-count");
+    const seriesId = state.activeSeries?.id;
+    const names = state.collections
+        .filter(col => Array.isArray(col.seriesIds) && col.seriesIds.includes(seriesId))
+        .map(col => col.name);
+    badge.textContent = names.length;
+    badge.classList.toggle("hidden", !names.length);
+    button.title = names.length ? `In: ${names.join(", ")}` : "";
+}
+
 async function openCollectionModal(series) {
     state.modalSeries = series;
     const title = series.metadata?.title || series.name;
@@ -1035,6 +1048,7 @@ async function openCollectionModal(series) {
 
     try {
         await loadCollections();
+        syncCollectionIndicator();
         renderCollectionChecklist(series.id);
     } catch (err) {
         listEl.innerHTML = `<p class="muted">Failed to load collections: ${escapeHtml(err.message)}</p>`;
@@ -1108,6 +1122,7 @@ async function saveCollectionMembership() {
     if (updates.length > 0) {
         await Promise.all(updates);
         await loadCollections();
+        syncCollectionIndicator();
         showToast("Collections updated");
     }
     closeCollectionModal();
@@ -1866,6 +1881,8 @@ async function openSeries(series, { syncUrl = true, push = false } = {}) {
     document.getElementById("series-title").textContent = title;
     document.getElementById("series-summary").textContent = series.metadata?.summary || "";
     renderSeriesInfo(series);
+    syncCollectionIndicator(); // from the last known list, then refreshed
+    loadCollections().then(syncCollectionIndicator).catch(() => {});
 
     const booksGrid = document.getElementById("books-grid");
     booksGrid.innerHTML = `<div class="grid-status">Loading books...</div>`;
@@ -2198,7 +2215,7 @@ function applyBrowsePrefsToState() {
     const b = Prefs.browse;
     state.selectedLibraryId = b.libraryId;
     state.statusFilter = b.status;
-    state.searchQuery = b.search;
+    state.searchQuery = b.search.trim();
     state.sort = b.sort;
     state.size = b.size;
     state.view = b.view;
@@ -2328,7 +2345,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         clearTimeout(searchTimer);
         updateAutocomplete(searchInput);
         searchTimer = setTimeout(() => {
-            state.searchQuery = e.target.value;
+            state.searchQuery = e.target.value.trim();
             saveSearchQuery(state.searchQuery);
             state.page = 0;
             // Searching from the collection list searches series
