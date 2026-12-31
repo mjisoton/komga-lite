@@ -36,6 +36,7 @@ for i in range(150):
     n_books = 1 if i % 9 == 0 else (i % 7) + 2
     s = {
         "id": sid, "libraryId": lib["id"], "name": title, "booksCount": n_books,
+        "url": f"/data/{lib['name']}/{title}",
         "created": (BASE_DATE + timedelta(days=i)).isoformat(),
         "lastModified": (BASE_DATE + timedelta(days=i * 2)).isoformat(),
         "metadata": {"title": title, "titleSort": title, "summary": f"Summary of {title}. " * 3,

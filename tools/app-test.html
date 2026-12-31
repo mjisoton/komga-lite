@@ -126,6 +126,10 @@ async function waitFor(fn, ms = 4000) {
         await w.openSeriesById(colSeries);
         check("indicator shown for a series in a collection", await waitFor(() => !badge().classList.contains("hidden") && Number(badge().textContent) >= 1));
         check("indicator names the collections", $("#series-add-collection").title.includes("Favorites"));
+        const colInfo = await (await fetch(`/api/v1/series/${colSeries}`)).json();
+        check("series info shows the folder path", Boolean(colInfo.url) && $("#series-info .series-path")?.textContent === colInfo.url);
+        w.eval('renderSeriesInfo({ ...state.activeSeries, url: "" })');
+        check("path row hidden when Komga withholds it", !$("#series-info .series-path"));
         click("#series-add-collection");
         await waitFor(() => doc.querySelectorAll("#collection-list input").length === 3);
         const boxes = () => Array.from(doc.querySelectorAll("#collection-list input"));

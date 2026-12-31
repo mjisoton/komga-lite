@@ -590,6 +590,20 @@ textarea,
     min-width: 72px;
 }
 
+.series-path {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font-family: ui-monospace, monospace;
+    font-size: 0.82rem;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: copy;
+}
+
 .info-dates {
     display: flex;
     flex-wrap: wrap;
