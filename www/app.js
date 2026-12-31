@@ -1788,8 +1788,10 @@ function renderSeriesInfo(series) {
     const tags = getSeriesTags(series);
     const createdStr = formatDate(series.created);
     const modifiedStr = formatDate(series.lastModified);
+    // Komga only sends the path to administrators (empty for other users)
+    const path = series.url || "";
 
-    if (!creators.length && !tags.length && !createdStr && !modifiedStr) {
+    if (!creators.length && !tags.length && !createdStr && !modifiedStr && !path) {
         infoEl.classList.add("hidden");
         infoEl.innerHTML = "";
         return;
@@ -1821,6 +1823,15 @@ function renderSeriesInfo(series) {
         `);
     }
 
+    if (path) {
+        rows.push(`
+            <div class="series-info-row">
+                <span class="series-info-label">Path:</span>
+                <button type="button" class="series-path" title="Click to copy the path">${escapeHtml(path)}</button>
+            </div>
+        `);
+    }
+
     if (createdStr || modifiedStr) {
         const parts = [];
         if (createdStr) parts.push(`<span>Created: <strong>${escapeHtml(createdStr)}</strong></span>`);
@@ -1830,6 +1841,14 @@ function renderSeriesInfo(series) {
 
     infoEl.innerHTML = rows.join("");
     infoEl.classList.remove("hidden");
+
+    const pathBtn = infoEl.querySelector(".series-path");
+    if (pathBtn) {
+        pathBtn.onclick = async () => {
+            const copied = await copyToClipboard(path);
+            showToast(copied ? "Path copied" : "Could not copy the path");
+        };
+    }
 
     infoEl.querySelectorAll(".meta-chip").forEach(btn => {
         btn.onclick = () => {
